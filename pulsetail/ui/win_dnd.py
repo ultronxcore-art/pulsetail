@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import ctypes
 import sys
+from collections import deque
 from ctypes import wintypes
-from typing import Callable, List, Optional
+from typing import Deque, List, Optional
 
 WM_DROPFILES = 0x0233
 WM_COPYGLOBALDATA = 0x0049
@@ -14,16 +15,28 @@ MSGFLT_ALLOW = 1
 
 
 class WindowsFileDropHandler:
-    """Subclasses a Tk top-level HWND on Windows to accept WM_DROPFILES."""
+    """Subclasses a Tk top-level HWND on Windows to accept WM_DROPFILES.
 
-    def __init__(self, root, on_files_dropped: Callable[[List[str]], None]) -> None:
+    Dropped paths are queued into a pure-Python deque inside the Win32 WNDPROC
+    and drained from the Tk mainloop, avoiding any _tkinter calls while
+    Tcl_DoOneEvent has the GIL released.
+    """
+
+    def __init__(self, root) -> None:
         self.root = root
-        self.on_files_dropped = on_files_dropped
+        self._pending: Deque[str] = deque()
         self._hwnd: Optional[int] = None
         self._old_wndproc: Optional[int] = None
         self._wndproc_ref = None
         self._user32 = None
         self._shell32 = None
+
+    def pop_pending(self) -> List[str]:
+        """Drain and return all queued dropped file paths."""
+        paths: List[str] = []
+        while self._pending:
+            paths.append(self._pending.popleft())
+        return paths
 
     def attach(self) -> bool:
         """Register DragAcceptFiles and subclass the top-level window procedure."""
@@ -84,7 +97,6 @@ class WindowsFileDropHandler:
             def _wndproc(hwnd, msg, wparam, lparam):
                 if msg == WM_DROPFILES:
                     hdrop = ctypes.c_void_p(wparam)
-                    paths: List[str] = []
                     try:
                         count = shell32.DragQueryFileW(hdrop, 0xFFFFFFFF, None, 0)
                         for idx in range(count):
@@ -92,11 +104,9 @@ class WindowsFileDropHandler:
                             buf = ctypes.create_unicode_buffer(length + 1)
                             shell32.DragQueryFileW(hdrop, idx, buf, length + 1)
                             if buf.value:
-                                paths.append(buf.value)
+                                self._pending.append(buf.value)
                     finally:
                         shell32.DragFinish(hdrop)
-                    if paths:
-                        self.root.after(0, lambda p=paths: self.on_files_dropped(p))
                     return 0
                 return user32.CallWindowProcW(self._old_wndproc, hwnd, msg, wparam, lparam)
 

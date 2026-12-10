@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
+import struct
+import sys
 import tempfile
 import tkinter as tk
 import unittest
@@ -184,6 +187,46 @@ class TestMainWindowSmoke(unittest.TestCase):
             self.assertEqual(app.tabs[0].file_path, os.path.abspath(dropped_log))
 
             app._on_close_app()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only WM_DROPFILES test")
+    def test_win32_wm_dropfiles_opens_file_without_crashing(self) -> None:
+        from ctypes import wintypes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dropped_log = os.path.join(tmp, "wm_dropped.log")
+            cfg_path = os.path.join(tmp, "cfg.json")
+            with open(dropped_log, "w", encoding="utf-8") as f:
+                f.write("INFO wm_dropfiles\n")
+
+            root = tk.Tk()
+            root.withdraw()
+            app = MainWindow(root, parse_args(["--config", cfg_path]))
+            hwnd = app._drop_handler._hwnd
+            self.assertIsNotNone(hwnd)
+
+            file_bytes = (dropped_log + "\0\0").encode("utf-16-le")
+            data = struct.pack("IiiII", 20, 0, 0, 0, 1) + file_bytes
+            kernel32 = ctypes.windll.kernel32
+            kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+            kernel32.GlobalAlloc.restype = ctypes.c_void_p
+            kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalLock.restype = ctypes.c_void_p
+            kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+
+            hdrop = kernel32.GlobalAlloc(0x0042, len(data))
+            ptr = kernel32.GlobalLock(hdrop)
+            ctypes.memmove(ptr, data, len(data))
+            kernel32.GlobalUnlock(hdrop)
+
+            user32 = ctypes.windll.user32
+            user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+            user32.PostMessageW(hwnd, 0x0233, hdrop, 0)
+
+            root.after(250, app._on_close_app)
+            root.mainloop()
+
+            self.assertEqual(len(app.prefs.open_files), 1)
+            self.assertEqual(app.prefs.open_files[0], os.path.abspath(dropped_log))
 
 
 if __name__ == "__main__":
