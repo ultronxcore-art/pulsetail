@@ -530,3 +530,38 @@ class UpdateDialog(tk.Toplevel):
                 style="Accent.TButton",
                 command=lambda: webbrowser.open(info.download_url),
             ).pack(side=tk.RIGHT, padx=(0, 6))
+
+
+class UpdateStatusDialog(tk.Toplevel):
+    """Centered dialog for up-to-date or error update check results."""
+
+    def __init__(
+        self,
+        parent: tk.Tk,
+        palette: ThemePalette,
+        title: str,
+        message: str,
+        is_error: bool = False,
+    ) -> None:
+        super().__init__(parent)
+        self.title(title)
+        _center_on_parent(self, parent, 400, 150)
+        self.transient(parent)
+        self.grab_set()
+        self.configure(bg=palette.bg_root)
+
+        frame = ttk.Frame(self, padding=16)
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        fg = "#B91C1C" if is_error else palette.fg_primary
+        ttk.Label(
+            frame,
+            text=message,
+            foreground=fg,
+            wraplength=360,
+            justify=tk.LEFT,
+        ).pack(anchor="w", pady=(4, 16))
+
+        ttk.Button(frame, text="OK", style="Accent.TButton", command=self.destroy).pack(
+            side=tk.RIGHT
+        )

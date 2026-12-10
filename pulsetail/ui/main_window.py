@@ -19,7 +19,14 @@ from ..models import (
 )
 from ..preferences import PreferencesManager
 from ..updater import UpdateInfo, check_for_updates
-from .dialogs import AboutDialog, CliUsageDialog, HighlightingDialog, OptionsDialog, UpdateDialog
+from .dialogs import (
+    AboutDialog,
+    CliUsageDialog,
+    HighlightingDialog,
+    OptionsDialog,
+    UpdateDialog,
+    UpdateStatusDialog,
+)
 from .log_view import LogViewerTab
 from .theme import ThemePalette, apply_ttk_theme, get_palette
 from .win_dnd import WindowsFileDropHandler
@@ -574,7 +581,9 @@ class MainWindow:
     ) -> None:
         if err:
             if not silent:
-                messagebox.showwarning("Check for Updates", err, parent=self.root)
+                UpdateStatusDialog(
+                    self.root, self.palette, "Check for Updates", err, is_error=True
+                )
             return
         if info is None:
             return
@@ -585,10 +594,11 @@ class MainWindow:
             else:
                 UpdateDialog(self.root, info, self.palette)
         elif not silent:
-            messagebox.showinfo(
+            UpdateStatusDialog(
+                self.root,
+                self.palette,
                 "Check for Updates",
                 f"You are running the latest version (v{info.current_version}).",
-                parent=self.root,
             )
 
     def _show_update_banner(self, info: UpdateInfo) -> None:
