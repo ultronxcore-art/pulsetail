@@ -108,6 +108,35 @@ class TestHighlightEngine(unittest.TestCase):
         # Line containing OK should not trigger invert_match rule
         self.assertIsNone(engine.match_line("Status OK"))
 
+    def test_regex_matching_case_invert_and_invalid(self) -> None:
+        rules = [
+            HighlightRule(pattern=r"[unclosed", use_regex=True),
+            HighlightRule(pattern=r"HTTP\s+5\d{2}", ignore_case=False, use_regex=True),
+            HighlightRule(pattern=r"user_\d+", ignore_case=True, use_regex=True),
+            HighlightRule(pattern=r"^OK\b", ignore_case=True, invert_match=True, use_regex=True),
+        ]
+        engine = HighlightEngine(rules)
+
+        # Invalid regex must not crash and must not match
+        self.assertIsNotNone(HighlightEngine.validate_regex(r"[unclosed"))
+        self.assertIsNone(HighlightEngine.validate_regex(r"HTTP\s+5\d{2}"))
+
+        m1 = engine.match_line("GET /api HTTP 503")
+        self.assertIsNotNone(m1)
+        self.assertEqual(m1.pattern, r"HTTP\s+5\d{2}")
+
+        # Case-sensitive regex should not match lowercase 'http 503', falls through to invert ^OK\b
+        m2 = engine.match_line("GET /api http 503")
+        self.assertIsNotNone(m2)
+        self.assertEqual(m2.pattern, r"^OK\b")
+
+        m3 = engine.match_line("USER_42 logged in")
+        self.assertIsNotNone(m3)
+        self.assertEqual(m3.pattern, r"user_\d+")
+
+        # Starts with OK -> invert_match rule does not trigger
+        self.assertIsNone(engine.match_line("OK ready"))
+
 
 class TestPreferencesAndCli(unittest.TestCase):
     def test_preferences_json_roundtrip(self) -> None:
