@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
+import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -88,6 +90,36 @@ def parse_release_payload(payload: dict, current_version: str = __version__) -> 
     )
 
 
+def _get_gh_cli_token() -> Optional[str]:
+    """Try reading an auth token from GitHub CLI if installed and signed in."""
+    kwargs = {"capture_output": True, "text": True, "timeout": 2.0}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run(["gh", "auth", "token"], **kwargs)
+    except Exception:
+        return None
+    if proc.returncode == 0:
+        tok = proc.stdout.strip()
+        return tok or None
+    return None
+
+
+def _fetch_release_json(
+    api_url: str, current_version: str, token: Optional[str], timeout: float
+) -> dict:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": f"PulseTail/{current_version}",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    req = urllib.request.Request(api_url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
 def check_for_updates(
     current_version: str = __version__,
     timeout: float = 5.0,
@@ -95,24 +127,25 @@ def check_for_updates(
     api_url: str = RELEASES_API_URL,
 ) -> UpdateInfo:
     """Query GitHub Releases API for the latest PulseTail release."""
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "User-Agent": f"PulseTail/{current_version}",
-    }
     auth_token = token or os.environ.get("PULSETAIL_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    if auth_token:
-        headers["Authorization"] = f"Bearer {auth_token}"
-
-    req = urllib.request.Request(api_url, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = _fetch_release_json(api_url, current_version, auth_token, timeout)
     except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            raise UpdateCheckError(
-                "No published releases found (or repository is private without PULSETAIL_GITHUB_TOKEN)."
-            ) from exc
-        raise UpdateCheckError(f"GitHub API returned HTTP {exc.code}.") from exc
+        if exc.code == 404 and not auth_token:
+            cli_token = _get_gh_cli_token()
+            if cli_token:
+                try:
+                    data = _fetch_release_json(api_url, current_version, cli_token, timeout)
+                except Exception as retry_exc:
+                    raise UpdateCheckError(f"Failed to check for updates: {retry_exc}") from retry_exc
+            else:
+                raise UpdateCheckError(
+                    "No published releases found (or repository is private without PULSETAIL_GITHUB_TOKEN)."
+                ) from exc
+        elif exc.code == 404:
+            raise UpdateCheckError("No published releases found.") from exc
+        else:
+            raise UpdateCheckError(f"GitHub API returned HTTP {exc.code}.") from exc
     except urllib.error.URLError as exc:
         raise UpdateCheckError(f"Network error while checking for updates: {exc.reason}") from exc
     except Exception as exc:
