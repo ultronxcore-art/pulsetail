@@ -8,7 +8,9 @@ import struct
 import sys
 import tempfile
 import tkinter as tk
+from tkinter import messagebox
 import unittest
+from unittest import mock
 
 from pulsetail.cli import parse_args
 from pulsetail.highlighter import HighlightEngine
@@ -21,7 +23,9 @@ from pulsetail.models import (
 )
 from pulsetail.preferences import PreferencesManager
 from pulsetail.tailer import LogFileReader
+from pulsetail.ui.dialogs import HighlightingDialog
 from pulsetail.ui.main_window import MainWindow
+from pulsetail.ui.theme import DARK_THEME
 from pulsetail.updater import UpdateInfo, is_newer_version, parse_release_payload, parse_version
 
 
@@ -325,6 +329,101 @@ class TestUpdater(unittest.TestCase):
         self.assertEqual(info.latest_version, "1.0.3")
         self.assertEqual(info.download_url, "https://example.com/PulseTail.exe")
         self.assertEqual(info.release_notes, "Release notes here")
+
+
+class TestHighlightingDialog(unittest.TestCase):
+    def _create_dialog(
+        self,
+        rules: list[HighlightRule],
+        applied: list[list[HighlightRule]] | None = None,
+    ) -> tuple[tk.Tk, HighlightingDialog]:
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        applied_store = applied if applied is not None else []
+        dlg = HighlightingDialog(
+            root,
+            rules=rules,
+            palette=DARK_THEME,
+            on_apply=lambda updated: applied_store.append(updated),
+        )
+        return root, dlg
+
+    def test_regex_checkbox_list_label_and_load_editor(self) -> None:
+        rules = [
+            HighlightRule(pattern=r"ERR_\d+", use_regex=True),
+            HighlightRule(pattern="WARN", use_regex=False),
+        ]
+        _, dlg = self._create_dialog(rules)
+
+        self.assertTrue(hasattr(dlg, "regex_var"))
+        self.assertTrue(dlg.regex_var.get())
+        self.assertIn("[regex]", dlg.listbox.get(0))
+        self.assertNotIn("[regex]", dlg.listbox.get(1))
+
+        # Check row layout: Regex=6, Enabled=7, Update Rule=8
+        right = dlg.pattern_entry.master
+        grid_rows = {
+            w.cget("text"): w.grid_info().get("row")
+            for w in right.winfo_children()
+            if hasattr(w, "cget") and "text" in w.keys()
+        }
+        self.assertEqual(grid_rows.get("Regex"), 6)
+        self.assertEqual(grid_rows.get("Enabled"), 7)
+        self.assertEqual(grid_rows.get("Update Rule"), 8)
+
+        # Selecting second rule updates regex_var to False
+        dlg._load_editor(rules[1])
+        self.assertFalse(dlg.regex_var.get())
+
+    def test_commit_editor_validates_regex_and_saves_use_regex(self) -> None:
+        rules = [HighlightRule(pattern="ERROR", use_regex=False)]
+        _, dlg = self._create_dialog(rules)
+
+        dlg.pattern_var.set(r"[unclosed")
+        dlg.regex_var.set(True)
+        with mock.patch.object(messagebox, "showerror") as mock_err:
+            dlg._commit_editor()
+            mock_err.assert_called_once()
+            self.assertEqual(mock_err.call_args.args[0], "Invalid Regex")
+            self.assertEqual(mock_err.call_args.kwargs.get("parent"), dlg)
+
+        # Rule should remain unchanged when regex is invalid
+        self.assertEqual(dlg.rules[0].pattern, "ERROR")
+        self.assertFalse(dlg.rules[0].use_regex)
+
+        # Valid regex saves cleanly
+        dlg.pattern_var.set(r"ERR_\d+")
+        with mock.patch.object(messagebox, "showerror") as mock_err:
+            dlg._commit_editor()
+            mock_err.assert_not_called()
+
+        self.assertEqual(dlg.rules[0].pattern, r"ERR_\d+")
+        self.assertTrue(dlg.rules[0].use_regex)
+        self.assertIn("[regex]", dlg.listbox.get(0))
+
+    def test_save_and_close_blocks_invalid_regex_and_applies_valid(self) -> None:
+        applied: list[list[HighlightRule]] = []
+        rules = [HighlightRule(pattern="ERROR", use_regex=False)]
+        _, dlg = self._create_dialog(rules, applied=applied)
+
+        dlg.pattern_var.set(r"[bad")
+        dlg.regex_var.set(True)
+        with mock.patch.object(messagebox, "showerror") as mock_err:
+            dlg._save_and_close()
+            mock_err.assert_called_once()
+
+        self.assertEqual(applied, [])
+        self.assertTrue(dlg.winfo_exists())
+
+        dlg.pattern_var.set(r"ERROR_\d+")
+        with mock.patch.object(messagebox, "showerror") as mock_err:
+            dlg._save_and_close()
+            mock_err.assert_not_called()
+
+        self.assertEqual(len(applied), 1)
+        self.assertTrue(applied[0][0].use_regex)
+        self.assertEqual(applied[0][0].pattern, r"ERROR_\d+")
 
 
 if __name__ == "__main__":
