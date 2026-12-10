@@ -42,6 +42,7 @@ class HighlightRule:
     ignore_case: bool = True
     invert_match: bool = False
     enabled: bool = True
+    use_regex: bool = False
 
 
 @dataclass

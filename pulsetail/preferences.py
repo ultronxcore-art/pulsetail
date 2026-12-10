@@ -100,6 +100,7 @@ def _dict_to_prefs(data: Dict[str, Any]) -> AppPreferences:
                         ignore_case=bool(item.get("ignore_case", True)),
                         invert_match=bool(item.get("invert_match", False)),
                         enabled=bool(item.get("enabled", True)),
+                        use_regex=bool(item.get("use_regex", False)),
                     )
                 )
         prefs.highlight_rules = rules

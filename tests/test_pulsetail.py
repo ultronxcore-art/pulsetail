@@ -133,6 +133,21 @@ class TestPreferencesAndCli(unittest.TestCase):
             self.assertFalse(loaded.check_updates_on_startup)
             self.assertEqual(loaded.recent_files, ["a.log", "b.log"])
 
+    def test_highlight_rule_use_regex_roundtrip_and_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = os.path.join(tmp, "prefs.json")
+            prefs = AppPreferences(
+                highlight_rules=[
+                    HighlightRule(pattern=r"HTTP/\d\.\d\s+5\d\d", use_regex=True, ignore_case=False),
+                    HighlightRule(pattern="WARN"),
+                ]
+            )
+            PreferencesManager.save_to_file(prefs, cfg)
+            loaded = PreferencesManager.load_from_file(cfg)
+            self.assertTrue(loaded.highlight_rules[0].use_regex)
+            self.assertFalse(loaded.highlight_rules[0].ignore_case)
+            self.assertFalse(loaded.highlight_rules[1].use_regex)
+
     def test_cli_parsing(self) -> None:
         opts = parse_args(
             [
