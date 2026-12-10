@@ -25,6 +25,7 @@ from pulsetail.preferences import PreferencesManager
 from pulsetail.search import SearchQuery, compile_search_matcher
 from pulsetail.tailer import LogFileReader
 from pulsetail.ui.dialogs import HighlightingDialog
+from pulsetail.ui.log_view import LogViewerTab
 from pulsetail.ui.main_window import MainWindow
 from pulsetail.ui.search_bar import SearchBar
 from pulsetail.ui.theme import DARK_THEME, LIGHT_THEME
@@ -634,6 +635,211 @@ class TestSearchBar(unittest.TestCase):
 
         bar.set_status("1 match", is_error=False)
         self.assertEqual(bar.status_label.cget("fg"), LIGHT_THEME.fg_muted)
+
+
+class TestLogViewerSearchAndFilter(unittest.TestCase):
+    def _create_tab(
+        self,
+        content: str,
+        rules: list[HighlightRule] | None = None,
+        prefs: AppPreferences | None = None,
+    ) -> tuple[tk.Tk, LogViewerTab, str]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        log_path = os.path.join(tmp.name, "test.log")
+        with open(log_path, "w", encoding="utf-8") as f:
+            f.write(content)
+
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        tab = LogViewerTab(
+            root,
+            file_path=log_path,
+            prefs=prefs or AppPreferences(),
+            highlighter=HighlightEngine(rules or []),
+            palette=DARK_THEME,
+        )
+        return root, tab, log_path
+
+    def test_search_matches_and_navigation(self) -> None:
+        _, tab, _ = self._create_tab("INFO ok\nERROR one\nWARN two\nerror three\n")
+        tab.poll_and_update()
+
+        tab.set_search_query(SearchQuery(text="error"))
+
+        match_ranges = tab.text.tag_ranges("search_match")
+        self.assertEqual(len(match_ranges), 4)
+        self.assertEqual(
+            [str(r) for r in match_ranges],
+            ["2.0", "2.5", "4.0", "4.5"],
+        )
+
+        current_ranges = tab.text.tag_ranges("search_current")
+        self.assertEqual([str(r) for r in current_ranges], ["2.0", "2.5"])
+        self.assertEqual(tab.search_bar.status_label.cget("text"), "1 / 2")
+
+        tab.find_next()
+        self.assertEqual(
+            [str(r) for r in tab.text.tag_ranges("search_current")],
+            ["4.0", "4.5"],
+        )
+        self.assertEqual(tab.search_bar.status_label.cget("text"), "2 / 2")
+
+        tab.find_next()
+        self.assertEqual(
+            [str(r) for r in tab.text.tag_ranges("search_current")],
+            ["2.0", "2.5"],
+        )
+        self.assertEqual(tab.search_bar.status_label.cget("text"), "1 / 2")
+
+        tab.find_prev()
+        self.assertEqual(
+            [str(r) for r in tab.text.tag_ranges("search_current")],
+            ["4.0", "4.5"],
+        )
+        self.assertEqual(tab.search_bar.status_label.cget("text"), "2 / 2")
+
+    def test_filter_mode_preserves_line_numbers_and_tails_live(self) -> None:
+        _, tab, log_path = self._create_tab("INFO a\nERROR b\nINFO c\n")
+        tab.poll_and_update()
+
+        tab.set_search_query(SearchQuery(text="ERROR", filter_mode=True))
+        self.assertTrue(tab.is_filtered)
+        self.assertEqual(tab.total_line_count, 3)
+        self.assertEqual(tab.visible_line_count, 1)
+        self.assertEqual(tab.text.get("1.0", "end-1c").strip(), "ERROR b")
+        self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["2"])
+
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write("INFO d\nERROR e\n")
+        tab.poll_and_update()
+
+        self.assertEqual(tab.total_line_count, 5)
+        self.assertEqual(tab.visible_line_count, 2)
+        self.assertEqual(tab.text.get("1.0", "end-1c").splitlines(), ["ERROR b", "ERROR e"])
+        self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["2", "5"])
+
+        tab.set_search_query(SearchQuery(text="ERROR", filter_mode=False))
+        self.assertFalse(tab.is_filtered)
+        self.assertEqual(tab.total_line_count, 5)
+        self.assertEqual(tab.visible_line_count, 5)
+        self.assertEqual(
+            tab.text.get("1.0", "end-1c").splitlines(),
+            ["INFO a", "ERROR b", "INFO c", "INFO d", "ERROR e"],
+        )
+        self.assertEqual(
+            tab.gutter.get("1.0", "end-1c").splitlines(),
+            ["1", "2", "3", "4", "5"],
+        )
+
+    def test_partial_lines_unfiltered_and_filtered(self) -> None:
+        _, tab, log_path = self._create_tab("line 1\nERR")
+        tab.poll_and_update()
+        self.assertEqual(tab.total_line_count, 2)
+        self.assertEqual(tab.visible_line_count, 2)
+        self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["1", "2"])
+
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write("OR 2\nline 3")
+        tab.poll_and_update()
+        self.assertEqual(tab.total_line_count, 3)
+        self.assertEqual(tab.visible_line_count, 3)
+        self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["1", "2", "3"])
+
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write("\nERR")
+        tab.poll_and_update()
+        self.assertEqual(tab.total_line_count, 4)
+        self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["1", "2", "3", "4"])
+
+        # Now filter for ERROR while line 4 is incomplete ("ERR")
+        tab.set_search_query(SearchQuery(text="ERROR", filter_mode=True))
+        self.assertEqual(tab.visible_line_count, 1)
+        self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["2"])
+        self.assertEqual(tab.search_bar.status_label.cget("text"), "1 lines")
+
+        # Completing line 4 to "ERROR 4\n" makes it match and appear with gutter "4"
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write("OR 4\nINFO 5\n")
+        tab.poll_and_update()
+        self.assertEqual(tab.total_line_count, 5)
+        self.assertEqual(tab.visible_line_count, 2)
+        self.assertEqual(tab.text.get("1.0", "end-1c").splitlines(), ["ERROR 2", "ERROR 4"])
+        self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["2", "4"])
+        self.assertEqual(tab.search_bar.status_label.cget("text"), "2 lines")
+
+    def test_open_close_search_bar_and_poll_stays_clear(self) -> None:
+        _, tab, log_path = self._create_tab("INFO a\nERROR b\n")
+        tab.poll_and_update()
+
+        self.assertEqual(tab.search_bar.winfo_manager(), "")
+
+        tab.open_search_bar(filter_mode=True)
+        self.assertEqual(tab.search_bar.winfo_manager(), "grid")
+        tab.search_bar.query_var.set("ERROR")
+        tab.set_search_query(tab.search_bar.get_query())
+        self.assertTrue(tab.is_filtered)
+        self.assertEqual(tab.visible_line_count, 1)
+
+        tab.close_search_bar()
+        self.assertEqual(tab.search_bar.winfo_manager(), "")
+        self.assertFalse(tab.is_filtered)
+        self.assertEqual(tab.visible_line_count, 2)
+        self.assertEqual(tab.text.tag_ranges("search_match"), ())
+        self.assertEqual(tab.text.tag_ranges("search_current"), ())
+
+        # Subsequent poll while closed must NOT re-apply search highlights or filter
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write("ERROR c\n")
+        tab.poll_and_update()
+        self.assertEqual(tab.visible_line_count, 3)
+        self.assertEqual(tab.text.tag_ranges("search_match"), ())
+        self.assertEqual(tab.text.tag_ranges("search_current"), ())
+
+        # Reopening restores highlights for existing query in search_bar
+        tab.open_search_bar()
+        self.assertEqual(len(tab.text.tag_ranges("search_match")), 4)
+        self.assertEqual(tab.search_bar.status_label.cget("text"), "1 / 2")
+
+    def test_tag_priority_status_follow_tail_and_keys(self) -> None:
+        prefs = AppPreferences(
+            follow_tail_auto_activate=True,
+            follow_tail_deactivate=FollowDeactivateMode.ON_SELECT,
+        )
+        rules = [HighlightRule(pattern="ERROR", fg_color="#FF0000")]
+        _, tab, _ = self._create_tab("ERROR one\nERROR two\n", rules=rules, prefs=prefs)
+        tab.poll_and_update()
+        tab.set_search_query(SearchQuery(text="ERROR"))
+
+        # search_match and search_current must be raised above hl_0 even after rehighlight_all()
+        tab.rehighlight_all()
+        names = list(tab.text.tag_names())
+        self.assertLess(names.index("hl_0"), names.index("search_match"))
+        self.assertLess(names.index("search_match"), names.index("search_current"))
+
+        # follow_tail pauses on find_next() / find_prev()
+        self.assertTrue(tab.follow_tail)
+        tab.find_next()
+        self.assertFalse(tab.follow_tail)
+        tab.set_follow_tail(True)
+        self.assertTrue(tab.follow_tail)
+        tab.find_prev()
+        self.assertFalse(tab.follow_tail)
+
+        # Status text for no matches and invalid regex
+        tab.set_search_query(SearchQuery(text="NOT_FOUND"))
+        self.assertEqual(tab.search_bar.status_label.cget("text"), "0 / 0")
+        tab.set_search_query(SearchQuery(text="[unclosed", use_regex=True))
+        self.assertEqual(tab.search_bar.status_label.cget("text"), "Invalid regex")
+
+        # Ctrl+F and F3 passthrough in _on_key_press
+        ctrl_f = mock.Mock(state=0x4, keysym="f")
+        f3_evt = mock.Mock(state=0x0, keysym="F3")
+        edit_evt = mock.Mock(state=0x0, keysym="a")
+        self.assertIsNone(tab._on_key_press(ctrl_f))
+        self.assertIsNone(tab._on_key_press(f3_evt))
+        self.assertEqual(tab._on_key_press(edit_evt), "break")
 
 
 if __name__ == "__main__":
