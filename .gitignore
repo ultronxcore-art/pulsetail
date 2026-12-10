@@ -1,0 +1,22 @@
+# Binaries and build artifacts
+*.exe
+*.dll
+*.so
+*.dylib
+build/
+dist/
+*.egg-info/
+
+# Python cache and environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

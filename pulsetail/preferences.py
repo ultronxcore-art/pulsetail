@@ -1,0 +1,155 @@
+"""Preferences persistence (JSON file and optional Windows Registry)."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import asdict
+from typing import Any, Dict, Optional
+
+from .models import (
+    AppPreferences,
+    FollowDeactivateMode,
+    HighlightRule,
+    TabShowThreshold,
+    WindowGeometry,
+)
+
+REGISTRY_PATH = r"Software\PulseTail"
+
+
+def default_config_path() -> str:
+    """Return default per-user JSON configuration path."""
+    appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(appdata, "PulseTail", "preferences.json")
+
+
+def _prefs_to_dict(prefs: AppPreferences) -> Dict[str, Any]:
+    data = asdict(prefs)
+    data["follow_tail_deactivate"] = prefs.follow_tail_deactivate.value
+    data["tab_show_threshold"] = prefs.tab_show_threshold.value
+    return data
+
+
+def _dict_to_prefs(data: Dict[str, Any]) -> AppPreferences:
+    prefs = AppPreferences()
+    for key in (
+        "font_family",
+        "font_size",
+        "line_spacing",
+        "wrap_column",
+        "tab_width",
+        "show_line_markers",
+        "update_interval_ms",
+        "always_on_top",
+        "hide_main_menu",
+        "follow_tail_auto_activate",
+        "tab_position",
+        "save_window_position",
+        "max_recent_files",
+        "theme",
+        "config_version",
+        "current_tab_index",
+    ):
+        if key in data:
+            setattr(prefs, key, data[key])
+
+    # Migrate v1 configs (which defaulted to dark) to v2 classic light defaults.
+    if int(data.get("config_version", 1)) < 2:
+        prefs.theme = "light"
+        prefs.font_size = 9
+        prefs.line_spacing = 0
+
+    # Migrate v1/v2 configs to v3 default highlight rules (ERROR and INFO only).
+    if int(data.get("config_version", 1)) < 3:
+        prefs.highlight_rules = AppPreferences().highlight_rules
+        prefs.config_version = 3
+
+    if "follow_tail_deactivate" in data:
+        try:
+            prefs.follow_tail_deactivate = FollowDeactivateMode(data["follow_tail_deactivate"])
+        except ValueError:
+            pass
+
+    if "tab_show_threshold" in data:
+        try:
+            prefs.tab_show_threshold = TabShowThreshold(data["tab_show_threshold"])
+        except ValueError:
+            pass
+
+    if isinstance(data.get("geometry"), dict):
+        g = data["geometry"]
+        prefs.geometry = WindowGeometry(
+            x=int(g.get("x", 120)),
+            y=int(g.get("y", 80)),
+            width=int(g.get("width", 1080)),
+            height=int(g.get("height", 700)),
+            state=str(g.get("state", "normal")),
+        )
+
+    if isinstance(data.get("highlight_rules"), list):
+        rules = []
+        for item in data["highlight_rules"]:
+            if isinstance(item, dict) and "pattern" in item:
+                rules.append(
+                    HighlightRule(
+                        pattern=str(item["pattern"]),
+                        fg_color=str(item.get("fg_color", "#F8FAFC")),
+                        bg_color=str(item.get("bg_color", "#7F1D1D")),
+                        ignore_case=bool(item.get("ignore_case", True)),
+                        invert_match=bool(item.get("invert_match", False)),
+                        enabled=bool(item.get("enabled", True)),
+                    )
+                )
+        prefs.highlight_rules = rules
+
+    if isinstance(data.get("recent_files"), list):
+        prefs.recent_files = [str(p) for p in data["recent_files"]]
+
+    if isinstance(data.get("open_files"), list):
+        prefs.open_files = [str(p) for p in data["open_files"]]
+
+    return prefs
+
+
+class PreferencesManager:
+    """Loads and saves AppPreferences to JSON files or the Windows Registry."""
+
+    @staticmethod
+    def save_to_file(prefs: AppPreferences, path: Optional[str] = None) -> str:
+        target = path or default_config_path()
+        os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
+        with open(target, "w", encoding="utf-8") as handle:
+            json.dump(_prefs_to_dict(prefs), handle, indent=2)
+        return target
+
+    @staticmethod
+    def load_from_file(path: Optional[str] = None) -> AppPreferences:
+        target = path or default_config_path()
+        if not os.path.exists(target):
+            return AppPreferences()
+        with open(target, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        if not isinstance(data, dict):
+            return AppPreferences()
+        return _dict_to_prefs(data)
+
+    @staticmethod
+    def save_to_registry(prefs: AppPreferences) -> None:
+        import winreg
+
+        payload = json.dumps(_prefs_to_dict(prefs))
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, REGISTRY_PATH) as key:
+            winreg.SetValueEx(key, "PreferencesJson", 0, winreg.REG_SZ, payload)
+
+    @staticmethod
+    def load_from_registry() -> Optional[AppPreferences]:
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REGISTRY_PATH) as key:
+                payload, _ = winreg.QueryValueEx(key, "PreferencesJson")
+        except OSError:
+            return None
+        data = json.loads(payload)
+        return _dict_to_prefs(data) if isinstance(data, dict) else None

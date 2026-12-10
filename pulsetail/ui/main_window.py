@@ -1,0 +1,688 @@
+"""Main application window for PulseTail."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+from typing import List, Optional
+
+from ..cli import CliOptions
+from ..highlighter import HighlightEngine
+from ..models import (
+    AppPreferences,
+    FileStatus,
+    TabShowThreshold,
+)
+from ..preferences import PreferencesManager
+from .dialogs import AboutDialog, CliUsageDialog, HighlightingDialog, OptionsDialog
+from .log_view import LogViewerTab
+from .theme import ThemePalette, apply_ttk_theme, get_palette
+
+
+class MainWindow:
+    """Top-level controller and window for PulseTail."""
+
+    def __init__(self, root: tk.Tk, cli: CliOptions) -> None:
+        self.root = root
+        self.cli = cli
+        self.config_path = cli.config_path
+        self.prefs = PreferencesManager.load_from_file(self.config_path)
+        self.palette: ThemePalette = get_palette(self.prefs.theme)
+        self.highlighter = HighlightEngine(self.prefs.highlight_rules)
+
+        self.tabs: List[LogViewerTab] = []
+        self.active_index: int = -1
+        self._poll_job: Optional[str] = None
+
+        self.root.title("PulseTail")
+        self._apply_window_icon()
+        apply_ttk_theme(self.root, self.palette)
+        self._apply_window_geometry()
+        self.root.attributes("-topmost", self.prefs.always_on_top)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close_app)
+
+        self._build_menu()
+        self._build_layout()
+        self._bind_shortcuts()
+
+        # Open CLI-specified files or restore previous session files.
+        initial_files = cli.files if cli.files else [p for p in self.prefs.open_files if os.path.exists(p)]
+        for path in initial_files:
+            self.open_file(path, activate=False)
+        if self.tabs:
+            idx = min(max(0, self.prefs.current_tab_index), len(self.tabs) - 1)
+            self.select_tab(idx)
+
+        self._refresh_empty_state()
+        self._schedule_poll()
+
+    # ------------------------------------------------------------------
+    # Window geometry & tiling
+    # ------------------------------------------------------------------
+    def _apply_window_icon(self) -> None:
+        base = getattr(sys, "_MEIPASS", os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+        assets_dir = os.path.join(base, "pulsetail", "assets")
+        icon_path = os.path.join(assets_dir, "pulsetail.ico")
+        if os.path.exists(icon_path):
+            try:
+                self.root.iconbitmap(icon_path)
+            except tk.TclError:
+                pass
+        self._icon_photos: List[tk.PhotoImage] = []
+        for sz in (256, 48, 32, 16):
+            png_path = os.path.join(assets_dir, f"pulsetail_{sz}.png")
+            if os.path.exists(png_path):
+                try:
+                    self._icon_photos.append(tk.PhotoImage(file=png_path))
+                except tk.TclError:
+                    pass
+        if self._icon_photos:
+            try:
+                self.root.iconphoto(True, *self._icon_photos)
+            except tk.TclError:
+                pass
+
+    def _apply_window_geometry(self) -> None:
+        if self.cli.window_position:
+            x, y, w, h = self.cli.window_position
+            self.root.geometry(f"{w}x{h}+{x}+{y}")
+        elif (
+            self.cli.tile_window_count
+            and self.cli.tile_window_index is not None
+            and self.cli.tile_window_count > 0
+        ):
+            self._tile_vertical_slice(self.cli.tile_window_index, self.cli.tile_window_count)
+        elif self.prefs.save_window_position:
+            g = self.prefs.geometry
+            self.root.geometry(f"{g.width}x{g.height}+{g.x}+{g.y}")
+        else:
+            self.root.geometry("1080x700")
+
+        state = self.cli.window_state or (
+            self.prefs.geometry.state if self.prefs.save_window_position else "normal"
+        )
+        if state == "maximized":
+            try:
+                self.root.state("zoomed")
+            except tk.TclError:
+                pass
+        elif state == "minimized":
+            self.root.iconify()
+
+    def _tile_vertical_slice(self, index: int, count: int) -> None:
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight() - 48
+        slice_h = max(120, sh // count)
+        y = max(0, min(index, count - 1) * slice_h)
+        self.root.geometry(f"{sw}x{slice_h}+0+{y}")
+
+    # ------------------------------------------------------------------
+    # Menu & Layout
+    # ------------------------------------------------------------------
+    def _build_menu(self) -> None:
+        self.menubar = tk.Menu(self.root)
+
+        # File
+        file_menu = tk.Menu(self.menubar, tearoff=0)
+        file_menu.add_command(label="Open...", accelerator="Ctrl+O", command=self._open_file_dialog)
+        self.recent_menu = tk.Menu(file_menu, tearoff=0)
+        file_menu.add_cascade(label="Open Recent File", menu=self.recent_menu)
+        file_menu.add_separator()
+        file_menu.add_command(label="Close", accelerator="Ctrl+W", command=self.close_active_tab)
+        file_menu.add_command(label="Close Others", command=self.close_other_tabs)
+        file_menu.add_command(label="Close All", command=self.close_all_tabs)
+        file_menu.add_separator()
+        file_menu.add_command(label="Exit", command=self._on_close_app)
+        self.menubar.add_cascade(label="File", menu=file_menu)
+
+        # Edit
+        edit_menu = tk.Menu(self.menubar, tearoff=0)
+        edit_menu.add_command(label="Copy", accelerator="Ctrl+C", command=self._copy_active)
+        self.menubar.add_cascade(label="Edit", menu=edit_menu)
+
+        # View
+        view_menu = tk.Menu(self.menubar, tearoff=0)
+        self.follow_var = tk.BooleanVar(value=True)
+        view_menu.add_checkbutton(
+            label="Follow Tail",
+            variable=self.follow_var,
+            command=self._toggle_follow_tail,
+        )
+        enc_menu = tk.Menu(view_menu, tearoff=0)
+        self.encoding_var = tk.StringVar(value="utf-8")
+        enc_menu.add_radiobutton(
+            label="UTF-8",
+            variable=self.encoding_var,
+            value="UTF-8",
+            command=lambda: self._set_active_encoding("utf-8"),
+        )
+        enc_menu.add_radiobutton(
+            label="ANSI",
+            variable=self.encoding_var,
+            value="ANSI",
+            command=lambda: self._set_active_encoding("ansi"),
+        )
+        enc_menu.add_radiobutton(
+            label="ASCII",
+            variable=self.encoding_var,
+            value="ASCII",
+            command=lambda: self._set_active_encoding("ascii"),
+        )
+        view_menu.add_cascade(label="Encoding", menu=enc_menu)
+        view_menu.add_separator()
+        view_menu.add_command(label="Jump to Top", command=self._jump_top)
+        view_menu.add_command(label="Jump to Bottom", command=self._jump_bottom)
+        view_menu.add_separator()
+        self.always_on_top_var = tk.BooleanVar(value=self.prefs.always_on_top)
+        view_menu.add_checkbutton(
+            label="Always on Top",
+            variable=self.always_on_top_var,
+            command=self._toggle_always_on_top,
+        )
+        self.hide_menu_var = tk.BooleanVar(value=self.prefs.hide_main_menu)
+        view_menu.add_checkbutton(
+            label="Hide Main Menu (Alt+M)",
+            variable=self.hide_menu_var,
+            command=self._toggle_menu_visibility,
+        )
+        view_menu.add_separator()
+        view_menu.add_command(label="Top Half", command=lambda: self._tile_vertical_slice(0, 2))
+        view_menu.add_command(label="Bottom Half", command=lambda: self._tile_vertical_slice(1, 2))
+        view_menu.add_command(label="1 Top Third", command=lambda: self._tile_vertical_slice(0, 3))
+        view_menu.add_command(label="2 Middle Third", command=lambda: self._tile_vertical_slice(1, 3))
+        view_menu.add_command(label="3 Bottom Third", command=lambda: self._tile_vertical_slice(2, 3))
+        self.menubar.add_cascade(label="View", menu=view_menu)
+
+        # Preferences
+        pref_menu = tk.Menu(self.menubar, tearoff=0)
+        pref_menu.add_command(label="Options...", command=self._open_options_dialog)
+        pref_menu.add_command(label="Highlighting...", command=self._open_highlighting_dialog)
+        pref_menu.add_separator()
+        pref_menu.add_command(label="Load from File...", command=self._load_prefs_file)
+        pref_menu.add_command(label="Save to File...", command=self._save_prefs_file)
+        pref_menu.add_separator()
+        pref_menu.add_command(label="Load from Registry", command=self._load_prefs_registry)
+        pref_menu.add_command(label="Save to Registry", command=self._save_prefs_registry)
+        self.menubar.add_cascade(label="Preferences", menu=pref_menu)
+
+        # Help
+        help_menu = tk.Menu(self.menubar, tearoff=0)
+        help_menu.add_command(
+            label="Command Line Usage...",
+            command=lambda: CliUsageDialog(self.root, self.palette),
+        )
+        help_menu.add_command(
+            label="About PulseTail",
+            command=lambda: AboutDialog(self.root, self.palette),
+        )
+        self.menubar.add_cascade(label="Help", menu=help_menu)
+
+        self._rebuild_recent_menu()
+        if not self.prefs.hide_main_menu:
+            self.root.config(menu=self.menubar)
+
+    def _build_layout(self) -> None:
+        # Single compact classic toolbar with inline status field
+        self.toolbar = ttk.Frame(self.root, style="Surface.TFrame", padding=(3, 2))
+        self.toolbar.pack(side=tk.TOP, fill=tk.X)
+
+        ttk.Button(
+            self.toolbar, text="Open", style="Tool.TButton", command=self._open_file_dialog
+        ).pack(side=tk.LEFT, padx=(0, 2))
+        ttk.Button(
+            self.toolbar, text="Highlighting", style="Tool.TButton", command=self._open_highlighting_dialog
+        ).pack(side=tk.LEFT, padx=(0, 4))
+
+        self.follow_chk = ttk.Checkbutton(
+            self.toolbar,
+            text="Follow Tail",
+            variable=self.follow_var,
+            command=self._toggle_follow_tail_from_check,
+        )
+        self.follow_chk.pack(side=tk.LEFT, padx=(2, 6))
+
+        self.enc_combo = ttk.Combobox(
+            self.toolbar,
+            textvariable=self.encoding_var,
+            values=["UTF-8", "ANSI", "ASCII"],
+            state="readonly",
+            width=7,
+        )
+        self.enc_combo.set("UTF-8")
+        self.enc_combo.pack(side=tk.LEFT, padx=(0, 4))
+        self.enc_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda _e: self._set_active_encoding(self.encoding_var.get().lower()),
+        )
+
+        self.info_bar = tk.Label(
+            self.toolbar,
+            text="Select a log file to view...",
+            anchor="w",
+            padx=6,
+            pady=2,
+            bg=self.palette.bg_info_bar,
+            fg=self.palette.fg_primary,
+            relief="sunken",
+            bd=1,
+            font=("Segoe UI", 9),
+        )
+        self.info_bar.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        # Main workspace container (goes all the way to the bottom)
+        self.workspace = ttk.Frame(self.root)
+        self.workspace.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
+        # Tab strip
+        self.tab_strip = tk.Frame(self.workspace, bg=self.palette.bg_surface, height=24)
+        self.content_area = ttk.Frame(self.workspace)
+        self._pack_tab_strip()
+
+        # Minimal neutral empty canvas when no file is open
+        self.empty_frame = tk.Frame(self.content_area, bg=self.palette.bg_empty)
+
+    def _pack_tab_strip(self) -> None:
+        self.tab_strip.pack_forget()
+        self.content_area.pack_forget()
+        side = tk.BOTTOM if self.prefs.tab_position == "bottom" else tk.TOP
+        if self._should_show_tabs():
+            self.tab_strip.pack(side=side, fill=tk.X)
+        self.content_area.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
+    def _should_show_tabs(self) -> bool:
+        count = len(self.tabs)
+        if self.prefs.tab_show_threshold == TabShowThreshold.ALWAYS:
+            return True
+        if self.prefs.tab_show_threshold == TabShowThreshold.AT_LEAST_ONE:
+            return count >= 1
+        return count >= 2
+
+    def _bind_shortcuts(self) -> None:
+        self.root.bind("<Control-o>", lambda _e: self._open_file_dialog())
+        self.root.bind("<Control-w>", lambda _e: self.close_active_tab())
+        self.root.bind("<Alt-m>", lambda _e: self._toggle_menu_shortcut())
+
+    # ------------------------------------------------------------------
+    # File & Tab Management
+    # ------------------------------------------------------------------
+    def _open_file_dialog(self) -> None:
+        paths = filedialog.askopenfilenames(
+            title="Select log file(s) to monitor",
+            filetypes=[("Log & Text Files", "*.log *.txt"), ("All Files", "*.*")],
+        )
+        for path in paths:
+            self.open_file(path, activate=True)
+
+    def open_file(self, path: str, activate: bool = True) -> None:
+        abs_path = os.path.abspath(path)
+        for idx, existing in enumerate(self.tabs):
+            if existing.file_path == abs_path:
+                if activate:
+                    self.select_tab(idx)
+                return
+
+        tab = LogViewerTab(
+            self.content_area,
+            abs_path,
+            self.prefs,
+            self.highlighter,
+            self.palette,
+            on_state_change=self._sync_controls_from_active,
+        )
+        tab.poll_and_update()
+        self.tabs.append(tab)
+        self._record_recent_file(abs_path)
+        self._pack_tab_strip()
+        self._render_tab_strip()
+        if activate or self.active_index == -1:
+            self.select_tab(len(self.tabs) - 1)
+        self._refresh_empty_state()
+
+    def select_tab(self, index: int) -> None:
+        if not (0 <= index < len(self.tabs)):
+            return
+        if 0 <= self.active_index < len(self.tabs):
+            self.tabs[self.active_index].pack_forget()
+        self.active_index = index
+        active = self.tabs[index]
+        active.pack(fill=tk.BOTH, expand=True)
+        # Clear "changed" indicator once viewed.
+        if active.status == FileStatus.CHANGED:
+            active.status = FileStatus.UNCHANGED
+        self._render_tab_strip()
+        self._sync_controls_from_active()
+
+    def close_tab(self, index: int) -> None:
+        if not (0 <= index < len(self.tabs)):
+            return
+        tab = self.tabs.pop(index)
+        tab.destroy()
+        if not self.tabs:
+            self.active_index = -1
+        else:
+            new_idx = min(index, len(self.tabs) - 1)
+            self.active_index = -1
+            self.select_tab(new_idx)
+        self._pack_tab_strip()
+        self._render_tab_strip()
+        self._refresh_empty_state()
+        self._sync_controls_from_active()
+
+    def close_active_tab(self) -> None:
+        if self.active_index >= 0:
+            self.close_tab(self.active_index)
+
+    def close_other_tabs(self) -> None:
+        if self.active_index < 0:
+            return
+        keep = self.tabs[self.active_index]
+        for tab in self.tabs:
+            if tab is not keep:
+                tab.destroy()
+        self.tabs = [keep]
+        self.active_index = 0
+        keep.pack(fill=tk.BOTH, expand=True)
+        self._pack_tab_strip()
+        self._render_tab_strip()
+
+    def close_all_tabs(self) -> None:
+        for tab in self.tabs:
+            tab.destroy()
+        self.tabs.clear()
+        self.active_index = -1
+        self._pack_tab_strip()
+        self._render_tab_strip()
+        self._refresh_empty_state()
+        self._sync_controls_from_active()
+
+    def _render_tab_strip(self) -> None:
+        for child in self.tab_strip.winfo_children():
+            child.destroy()
+
+        self.tab_strip.configure(bg=self.palette.bg_surface)
+        for idx, tab in enumerate(self.tabs):
+            is_active = idx == self.active_index
+            bg = self.palette.bg_elevated if is_active else self.palette.bg_surface
+            pill = tk.Frame(
+                self.tab_strip,
+                bg=bg,
+                padx=6,
+                pady=2,
+                highlightthickness=1,
+                highlightbackground=self.palette.border,
+            )
+            pill.pack(side=tk.LEFT, padx=(2, 0), pady=(2, 0))
+
+            dot_color = self._status_color(tab.status)
+            dot = tk.Label(pill, text="●", fg=dot_color, bg=bg, font=("Segoe UI", 8))
+            dot.pack(side=tk.LEFT, padx=(0, 4))
+
+            name = os.path.basename(tab.file_path) or tab.file_path
+            lbl = tk.Label(
+                pill,
+                text=name,
+                fg=self.palette.fg_primary if is_active else self.palette.fg_muted,
+                bg=bg,
+                font=("Segoe UI", 9, "bold" if is_active else "normal"),
+                cursor="hand2",
+            )
+            lbl.pack(side=tk.LEFT)
+            close_lbl = tk.Label(
+                pill,
+                text="×",
+                fg=self.palette.fg_muted,
+                bg=bg,
+                font=("Segoe UI", 9, "bold"),
+                cursor="hand2",
+                padx=3,
+            )
+            close_lbl.pack(side=tk.LEFT, padx=(4, 0))
+
+            for widget in (pill, dot, lbl):
+                widget.bind("<Button-1>", lambda _e, i=idx: self.select_tab(i))
+                widget.bind("<Button-3>", lambda e, i=idx: self._show_tab_context_menu(e, i))
+            close_lbl.bind("<Button-1>", lambda _e, i=idx: self.close_tab(i))
+
+    def _show_tab_context_menu(self, event: tk.Event, index: int) -> None:
+        self.select_tab(index)
+        menu = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label="Close", command=lambda: self.close_tab(index))
+        menu.add_command(label="Close Others", command=self.close_other_tabs)
+        menu.add_command(label="Close All", command=self.close_all_tabs)
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def _status_color(self, status: FileStatus) -> str:
+        if status == FileStatus.ERROR:
+            return self.palette.status_error
+        if status == FileStatus.CHANGED:
+            return self.palette.status_changed
+        return self.palette.status_unchanged
+
+    def _refresh_empty_state(self) -> None:
+        if self.tabs:
+            self.empty_frame.pack_forget()
+        else:
+            self.empty_frame.pack(fill=tk.BOTH, expand=True)
+
+    # ------------------------------------------------------------------
+    # Polling & Active Tab Controls
+    # ------------------------------------------------------------------
+    def _schedule_poll(self) -> None:
+        self._poll_job = self.root.after(self.prefs.update_interval_ms, self._poll_tabs)
+
+    def _poll_tabs(self) -> None:
+        needs_tab_refresh = False
+        for idx, tab in enumerate(self.tabs):
+            changed = tab.poll_and_update()
+            if changed:
+                if idx != self.active_index and tab.status == FileStatus.CHANGED:
+                    needs_tab_refresh = True
+                elif tab.status == FileStatus.ERROR:
+                    needs_tab_refresh = True
+                if idx == self.active_index:
+                    self._sync_controls_from_active()
+        if needs_tab_refresh:
+            self._render_tab_strip()
+        self._schedule_poll()
+
+    def _active_tab(self) -> Optional[LogViewerTab]:
+        if 0 <= self.active_index < len(self.tabs):
+            return self.tabs[self.active_index]
+        return None
+
+    def _sync_controls_from_active(self) -> None:
+        tab = self._active_tab()
+        if tab is None:
+            self.follow_var.set(True)
+            self.encoding_var.set("UTF-8")
+            self.info_bar.configure(
+                text="Select a log file to view...",
+                bg=self.palette.bg_info_bar,
+                fg=self.palette.fg_primary,
+            )
+            return
+
+        self.follow_var.set(tab.follow_tail)
+        self.encoding_var.set(tab.encoding.upper())
+
+        if tab.status == FileStatus.ERROR:
+            self.info_bar.configure(
+                text=f"{tab.file_path}  (ERROR: {tab.last_error})",
+                bg="#FEE2E2",
+                fg="#991B1B",
+            )
+        else:
+            self.info_bar.configure(
+                text=f"{tab.file_path}  —  {tab.line_count} lines, {tab.file_size:,} B",
+                bg=self.palette.bg_elevated,
+                fg=self.palette.fg_primary,
+            )
+
+    def _toggle_follow_tail(self) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.set_follow_tail(not tab.follow_tail)
+
+    def _toggle_follow_tail_from_check(self) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.set_follow_tail(self.follow_var.get())
+
+    def _toggle_pause(self) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.paused = not tab.paused
+            self._sync_controls_from_active()
+
+    def _jump_top(self) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.scroll_to_top()
+
+    def _jump_bottom(self) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.scroll_to_bottom()
+
+    def _set_active_encoding(self, encoding: str) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.set_encoding(encoding)
+            self._sync_controls_from_active()
+
+    def _copy_active(self) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.copy_selection()
+
+    def _toggle_always_on_top(self) -> None:
+        self.prefs.always_on_top = self.always_on_top_var.get()
+        self.root.attributes("-topmost", self.prefs.always_on_top)
+
+    def _toggle_menu_visibility(self) -> None:
+        self.prefs.hide_main_menu = self.hide_menu_var.get()
+        self.root.config(menu="" if self.prefs.hide_main_menu else self.menubar)
+
+    def _toggle_menu_shortcut(self) -> None:
+        self.hide_menu_var.set(not self.hide_menu_var.get())
+        self._toggle_menu_visibility()
+
+    # ------------------------------------------------------------------
+    # Recent files & Preferences
+    # ------------------------------------------------------------------
+    def _record_recent_file(self, path: str) -> None:
+        if path in self.prefs.recent_files:
+            self.prefs.recent_files.remove(path)
+        self.prefs.recent_files.insert(0, path)
+        self.prefs.recent_files = self.prefs.recent_files[: self.prefs.max_recent_files]
+        self._rebuild_recent_menu()
+
+    def _rebuild_recent_menu(self) -> None:
+        self.recent_menu.delete(0, tk.END)
+        if not self.prefs.recent_files:
+            self.recent_menu.add_command(label="(Empty)", state=tk.DISABLED)
+            return
+        for path in self.prefs.recent_files:
+            self.recent_menu.add_command(
+                label=path,
+                command=lambda p=path: self.open_file(p, activate=True),
+            )
+
+    def _open_highlighting_dialog(self) -> None:
+        def on_apply(new_rules):
+            self.prefs.highlight_rules = new_rules
+            self.highlighter.set_rules(new_rules)
+            for tab in self.tabs:
+                tab.rehighlight_all()
+
+        HighlightingDialog(self.root, self.prefs.highlight_rules, self.palette, on_apply)
+
+    def _open_options_dialog(self) -> None:
+        def on_apply(new_prefs: AppPreferences) -> None:
+            self.prefs = new_prefs
+            self.palette = get_palette(new_prefs.theme)
+            apply_ttk_theme(self.root, self.palette)
+            self.empty_frame.configure(bg=self.palette.bg_empty)
+            self.always_on_top_var.set(new_prefs.always_on_top)
+            self.root.attributes("-topmost", new_prefs.always_on_top)
+            self._pack_tab_strip()
+            self._render_tab_strip()
+            for tab in self.tabs:
+                tab.apply_preferences(new_prefs, self.palette)
+            self._sync_controls_from_active()
+
+        OptionsDialog(self.root, self.prefs, self.palette, on_apply)
+
+    def _load_prefs_file(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Load Preferences",
+            filetypes=[("JSON Preferences", "*.json"), ("All Files", "*.*")],
+        )
+        if not path:
+            return
+        self.prefs = PreferencesManager.load_from_file(path)
+        self._apply_loaded_preferences()
+
+    def _save_prefs_file(self) -> None:
+        path = filedialog.asksaveasfilename(
+            title="Save Preferences",
+            defaultextension=".json",
+            filetypes=[("JSON Preferences", "*.json"), ("All Files", "*.*")],
+        )
+        if not path:
+            return
+        self._capture_session_state()
+        PreferencesManager.save_to_file(self.prefs, path)
+
+    def _load_prefs_registry(self) -> None:
+        loaded = PreferencesManager.load_from_registry()
+        if loaded is None:
+            messagebox.showinfo("PulseTail", "No saved preferences found in the Windows Registry.")
+            return
+        self.prefs = loaded
+        self._apply_loaded_preferences()
+
+    def _save_prefs_registry(self) -> None:
+        self._capture_session_state()
+        PreferencesManager.save_to_registry(self.prefs)
+        messagebox.showinfo("PulseTail", "Preferences saved to HKCU\\Software\\PulseTail.")
+
+    def _apply_loaded_preferences(self) -> None:
+        self.highlighter.set_rules(self.prefs.highlight_rules)
+        self.palette = get_palette(self.prefs.theme)
+        apply_ttk_theme(self.root, self.palette)
+        self._pack_tab_strip()
+        self._render_tab_strip()
+        for tab in self.tabs:
+            tab.apply_preferences(self.prefs, self.palette)
+        self._sync_controls_from_active()
+
+    def _capture_session_state(self) -> None:
+        self.prefs.open_files = [tab.file_path for tab in self.tabs]
+        self.prefs.current_tab_index = max(0, self.active_index)
+        if self.prefs.save_window_position:
+            state = "normal"
+            try:
+                if self.root.state() == "zoomed":
+                    state = "maximized"
+                elif self.root.state() == "iconic":
+                    state = "minimized"
+            except tk.TclError:
+                pass
+            self.prefs.geometry.x = self.root.winfo_x()
+            self.prefs.geometry.y = self.root.winfo_y()
+            self.prefs.geometry.width = self.root.winfo_width()
+            self.prefs.geometry.height = self.root.winfo_height()
+            self.prefs.geometry.state = state
+
+    def _on_close_app(self) -> None:
+        if self._poll_job is not None:
+            self.root.after_cancel(self._poll_job)
+        self._capture_session_state()
+        try:
+            PreferencesManager.save_to_file(self.prefs, self.config_path)
+        except OSError:
+            pass
+        self.root.destroy()

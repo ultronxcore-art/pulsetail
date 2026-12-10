@@ -1,0 +1,181 @@
+"""Automated unit and integration tests for PulseTail."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import tkinter as tk
+import unittest
+
+from pulsetail.cli import parse_args
+from pulsetail.highlighter import HighlightEngine
+from pulsetail.models import (
+    AppPreferences,
+    FileStatus,
+    FollowDeactivateMode,
+    HighlightRule,
+    TabShowThreshold,
+)
+from pulsetail.preferences import PreferencesManager
+from pulsetail.tailer import LogFileReader
+from pulsetail.ui.main_window import MainWindow
+
+
+class TestLogFileReader(unittest.TestCase):
+    def test_initial_append_and_truncation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = os.path.join(tmp, "app.log")
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write("line 1\nline 2\n")
+
+            reader = LogFileReader(log_path)
+            res1 = reader.poll()
+            self.assertEqual(res1.status, FileStatus.CHANGED)
+            self.assertTrue(res1.reset_required)
+            self.assertEqual(res1.appended_text, "line 1\nline 2\n")
+
+            # No change
+            res2 = reader.poll()
+            self.assertEqual(res2.status, FileStatus.UNCHANGED)
+            self.assertEqual(res2.appended_text, "")
+
+            # Append
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write("line 3\n")
+            res3 = reader.poll()
+            self.assertEqual(res3.status, FileStatus.CHANGED)
+            self.assertFalse(res3.reset_required)
+            self.assertEqual(res3.appended_text, "line 3\n")
+
+            # Truncate / rotate
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write("new\n")
+            res4 = reader.poll()
+            self.assertEqual(res4.status, FileStatus.CHANGED)
+            self.assertTrue(res4.reset_required)
+            self.assertEqual(res4.appended_text, "new\n")
+
+    def test_missing_file_returns_error(self) -> None:
+        reader = LogFileReader("Z:/nonexistent/path/missing.log")
+        res = reader.poll()
+        self.assertEqual(res.status, FileStatus.ERROR)
+        self.assertTrue(res.error_message)
+
+    def test_ansi_cp1252_and_utf8_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = os.path.join(tmp, "pt.log")
+            with open(log_path, "wb") as f:
+                f.write("Em execução / realização\n".encode("cp1252"))
+
+            reader_utf8 = LogFileReader(log_path, encoding="utf-8")
+            res1 = reader_utf8.poll()
+            self.assertEqual(res1.appended_text, "Em execução / realização\n")
+
+            reader_ansi = LogFileReader(log_path, encoding="ansi")
+            res2 = reader_ansi.poll()
+            self.assertEqual(res2.appended_text, "Em execução / realização\n")
+
+
+class TestHighlightEngine(unittest.TestCase):
+    def test_matching_priority_case_and_invert(self) -> None:
+        rules = [
+            HighlightRule(pattern="DISABLED", enabled=False),
+            HighlightRule(pattern="ERROR", ignore_case=False),
+            HighlightRule(pattern="warn", ignore_case=True),
+            HighlightRule(pattern="OK", ignore_case=True, invert_match=True),
+        ]
+        engine = HighlightEngine(rules)
+
+        self.assertIsNone(engine.match_line("DISABLED OK"))
+        # 'error' lowercase shouldn't match rule 1 (case-sensitive), nor rule 2,
+        # so it falls through to inverted 'OK' rule because 'error' does not contain 'OK'.
+        matched_lower = engine.match_line("error occurred")
+        self.assertIsNotNone(matched_lower)
+        self.assertEqual(matched_lower.pattern, "OK")
+
+        matched_upper = engine.match_line("ERROR occurred")
+        self.assertIsNotNone(matched_upper)
+        self.assertEqual(matched_upper.pattern, "ERROR")
+
+        matched_warn = engine.match_line("Warning: disk low")
+        self.assertIsNotNone(matched_warn)
+        self.assertEqual(matched_warn.pattern, "warn")
+
+        # Line containing OK should not trigger invert_match rule
+        self.assertIsNone(engine.match_line("Status OK"))
+
+
+class TestPreferencesAndCli(unittest.TestCase):
+    def test_preferences_json_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = os.path.join(tmp, "prefs.json")
+            prefs = AppPreferences(
+                font_family="Courier New",
+                font_size=12,
+                update_interval_ms=500,
+                follow_tail_deactivate=FollowDeactivateMode.ON_SELECT,
+                tab_show_threshold=TabShowThreshold.AT_LEAST_TWO,
+                recent_files=["a.log", "b.log"],
+            )
+            PreferencesManager.save_to_file(prefs, cfg)
+            loaded = PreferencesManager.load_from_file(cfg)
+
+            self.assertEqual(loaded.font_family, "Courier New")
+            self.assertEqual(loaded.font_size, 12)
+            self.assertEqual(loaded.update_interval_ms, 500)
+            self.assertEqual(loaded.follow_tail_deactivate, FollowDeactivateMode.ON_SELECT)
+            self.assertEqual(loaded.tab_show_threshold, TabShowThreshold.AT_LEAST_TWO)
+            self.assertEqual(loaded.recent_files, ["a.log", "b.log"])
+
+    def test_cli_parsing(self) -> None:
+        opts = parse_args(
+            [
+                "--config",
+                "my.json",
+                "--tile-window-count",
+                "2",
+                "--tile-window-index",
+                "1",
+                "--window-position",
+                "10,20,800,600",
+                "--window-state",
+                "maximized",
+                "one.log",
+                "two.log",
+            ]
+        )
+        self.assertEqual(opts.config_path, "my.json")
+        self.assertEqual(opts.tile_window_count, 2)
+        self.assertEqual(opts.tile_window_index, 1)
+        self.assertEqual(opts.window_position, (10, 20, 800, 600))
+        self.assertEqual(opts.window_state, "maximized")
+        self.assertEqual(opts.files, ["one.log", "two.log"])
+
+
+class TestMainWindowSmoke(unittest.TestCase):
+    def test_window_open_poll_and_close(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = os.path.join(tmp, "live.log")
+            cfg_path = os.path.join(tmp, "cfg.json")
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write("INFO startup\nERROR failed\n")
+
+            root = tk.Tk()
+            root.withdraw()
+            cli = parse_args(["--config", cfg_path, log_path])
+            app = MainWindow(root, cli)
+            self.assertEqual(len(app.tabs), 1)
+            self.assertEqual(app.tabs[0].line_count, 2)
+
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write("WARN retrying\n")
+            app.tabs[0].poll_and_update()
+            self.assertEqual(app.tabs[0].line_count, 3)
+
+            app.close_all_tabs()
+            self.assertEqual(len(app.tabs), 0)
+            app._on_close_app()
+
+
+if __name__ == "__main__":
+    unittest.main()
