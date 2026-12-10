@@ -22,6 +22,7 @@ from pulsetail.models import (
     TabShowThreshold,
 )
 from pulsetail.preferences import PreferencesManager
+from pulsetail.search import SearchQuery, compile_search_matcher
 from pulsetail.tailer import LogFileReader
 from pulsetail.ui.dialogs import HighlightingDialog
 from pulsetail.ui.main_window import MainWindow
@@ -424,6 +425,55 @@ class TestHighlightingDialog(unittest.TestCase):
         self.assertEqual(len(applied), 1)
         self.assertTrue(applied[0][0].use_regex)
         self.assertEqual(applied[0][0].pattern, r"ERROR_\d+")
+
+
+class TestSearchMatcher(unittest.TestCase):
+    def test_literal_case_insensitive_and_sensitive(self) -> None:
+        m_lit = compile_search_matcher(SearchQuery(text="err", case_sensitive=False, use_regex=False))
+        self.assertTrue(m_lit.is_active)
+        self.assertIsNone(m_lit.error)
+        self.assertEqual(m_lit.find_spans("ERR: error"), [(0, 3), (5, 8)])
+        self.assertTrue(m_lit.matches_line("ERR: error"))
+        self.assertFalse(m_lit.matches_line("all good"))
+
+        m_case = compile_search_matcher(SearchQuery(text="err", case_sensitive=True, use_regex=False))
+        self.assertTrue(m_case.is_active)
+        self.assertIsNone(m_case.error)
+        self.assertEqual(m_case.find_spans("ERR: error"), [(5, 8)])
+        self.assertTrue(m_case.matches_line("ERR: error"))
+        self.assertFalse(m_case.matches_line("ERR ONLY"))
+
+    def test_regex_spans_matches_and_zero_length_safety(self) -> None:
+        m_re = compile_search_matcher(SearchQuery(text=r"\d{3}", case_sensitive=False, use_regex=True))
+        self.assertTrue(m_re.is_active)
+        self.assertIsNone(m_re.error)
+        self.assertEqual(m_re.find_spans("code 404 and 500"), [(5, 8), (13, 16)])
+        self.assertTrue(m_re.matches_line("code 404"))
+        self.assertFalse(m_re.matches_line("no digits"))
+
+        m_re_case = compile_search_matcher(SearchQuery(text=r"ERR", case_sensitive=True, use_regex=True))
+        self.assertEqual(m_re_case.find_spans("err ERR"), [(4, 7)])
+        self.assertFalse(m_re_case.matches_line("err"))
+
+        # Zero-length matches must not produce empty spans or hang
+        m_anchor = compile_search_matcher(SearchQuery(text=r"^", case_sensitive=False, use_regex=True))
+        self.assertEqual(m_anchor.find_spans("hello"), [])
+        m_star = compile_search_matcher(SearchQuery(text=r".*", case_sensitive=False, use_regex=True))
+        self.assertEqual(m_star.find_spans(""), [])
+        self.assertEqual(m_star.find_spans("abc"), [(0, 3)])
+
+    def test_empty_query_and_invalid_regex(self) -> None:
+        m_empty = compile_search_matcher(SearchQuery(text="", case_sensitive=False, use_regex=False))
+        self.assertFalse(m_empty.is_active)
+        self.assertIsNone(m_empty.error)
+        self.assertEqual(m_empty.find_spans("anything"), [])
+        self.assertFalse(m_empty.matches_line("anything"))
+
+        m_bad = compile_search_matcher(SearchQuery(text=r"[bad", case_sensitive=False, use_regex=True))
+        self.assertFalse(m_bad.is_active)
+        self.assertIsNotNone(m_bad.error)
+        self.assertEqual(m_bad.find_spans("anything"), [])
+        self.assertFalse(m_bad.matches_line("anything"))
 
 
 if __name__ == "__main__":
