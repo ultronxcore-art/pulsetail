@@ -445,8 +445,8 @@ class AboutDialog(tk.Toplevel):
         on_check_updates: Optional[Callable[[], None]] = None,
     ) -> None:
         super().__init__(parent)
+        self.withdraw()
         self.title("About PulseTail")
-        _center_on_parent(self, parent, 400, 210)
         self.transient(parent)
         self.configure(bg=palette.bg_root)
 
@@ -473,15 +473,18 @@ class AboutDialog(tk.Toplevel):
                 side=tk.RIGHT, padx=(0, 6)
             )
 
+        _center_on_parent(self, parent, 400, 210)
+        self.deiconify()
+
 
 class UpdateDialog(tk.Toplevel):
     """Displays details about an available PulseTail update."""
 
     def __init__(self, parent: tk.Tk, info: UpdateInfo, palette: ThemePalette) -> None:
         super().__init__(parent)
+        self.withdraw()
         self.title("Update Available — PulseTail")
         height = 320 if info.release_notes else 190
-        _center_on_parent(self, parent, 460, height)
         self.transient(parent)
         self.configure(bg=palette.bg_root)
 
@@ -531,6 +534,9 @@ class UpdateDialog(tk.Toplevel):
                 command=lambda: webbrowser.open(info.download_url),
             ).pack(side=tk.RIGHT, padx=(0, 6))
 
+        _center_on_parent(self, parent, 460, height)
+        self.deiconify()
+
 
 class UpdateStatusDialog(tk.Toplevel):
     """Centered dialog for up-to-date or error update check results."""
@@ -544,10 +550,9 @@ class UpdateStatusDialog(tk.Toplevel):
         is_error: bool = False,
     ) -> None:
         super().__init__(parent)
+        self.withdraw()
         self.title(title)
-        _center_on_parent(self, parent, 400, 150)
         self.transient(parent)
-        self.grab_set()
         self.configure(bg=palette.bg_root)
 
         frame = ttk.Frame(self, padding=16)
@@ -565,3 +570,7 @@ class UpdateStatusDialog(tk.Toplevel):
         ttk.Button(frame, text="OK", style="Accent.TButton", command=self.destroy).pack(
             side=tk.RIGHT
         )
+
+        _center_on_parent(self, parent, 400, 150)
+        self.deiconify()
+        self.grab_set()

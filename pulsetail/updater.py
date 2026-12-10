@@ -90,19 +90,37 @@ def parse_release_payload(payload: dict, current_version: str = __version__) -> 
     )
 
 
+_CACHED_GH_TOKEN: Optional[str] = None
+_GH_TOKEN_CHECKED: bool = False
+
+
 def _get_gh_cli_token() -> Optional[str]:
     """Try reading an auth token from GitHub CLI if installed and signed in."""
-    kwargs = {"capture_output": True, "text": True, "timeout": 2.0}
+    global _CACHED_GH_TOKEN, _GH_TOKEN_CHECKED
+    if _GH_TOKEN_CHECKED:
+        return _CACHED_GH_TOKEN
+
+    _GH_TOKEN_CHECKED = True
+    kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "capture_output": True,
+        "text": True,
+        "timeout": 2.0,
+    }
     if sys.platform == "win32":
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0  # SW_HIDE
+        kwargs["startupinfo"] = si
     try:
         proc = subprocess.run(["gh", "auth", "token"], **kwargs)
     except Exception:
         return None
     if proc.returncode == 0:
         tok = proc.stdout.strip()
-        return tok or None
-    return None
+        _CACHED_GH_TOKEN = tok or None
+    return _CACHED_GH_TOKEN
 
 
 def _fetch_release_json(
