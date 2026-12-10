@@ -305,6 +305,72 @@ class TestMainWindowSmoke(unittest.TestCase):
             self.assertFalse(bool(app.update_banner.winfo_manager()))
             app._on_close_app()
 
+    def test_search_and_filter_shortcuts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = os.path.join(tmp, "search.log")
+            cfg_path = os.path.join(tmp, "cfg.json")
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write("INFO one\nERROR two\nINFO three\nERROR four\n")
+
+            root = tk.Tk()
+            root.withdraw()
+            app = MainWindow(root, parse_args(["--config", cfg_path, log_path]))
+            tab = app._active_tab()
+            self.assertIsNotNone(tab)
+            assert tab is not None
+
+            app._open_search(filter_mode=True)
+            self.assertNotEqual(tab.search_bar.winfo_manager(), "")
+            self.assertTrue(tab.search_bar.filter_var.get())
+
+            tab.search_bar.query_var.set("ERROR")
+            tab.search_bar._emit_now()
+            self.assertIn("[Filtered: 2/4]", app.info_bar.cget("text"))
+
+            app._open_search(filter_mode=False)
+            self.assertFalse(tab.search_bar.filter_var.get())
+            self.assertNotIn("[Filtered:", app.info_bar.cget("text"))
+            self.assertEqual(tab._current_match_idx, 0)
+            app._find_next()
+            self.assertEqual(tab._current_match_idx, 1)
+            app._find_prev()
+            self.assertEqual(tab._current_match_idx, 0)
+
+            app._open_search(filter_mode=True)
+            self.assertIn("[Filtered: 2/4]", app.info_bar.cget("text"))
+
+            tab.close_search_bar()
+            self.assertEqual(tab.search_bar.winfo_manager(), "")
+            self.assertNotIn("[Filtered:", app.info_bar.cget("text"))
+
+            for seq in (
+                "<Control-f>",
+                "<Control-F>",
+                "<Control-Shift-F>",
+                "<Control-Shift-f>",
+                "<F3>",
+                "<Shift-F3>",
+            ):
+                self.assertTrue(bool(root.bind(seq)), f"Missing binding for {seq}")
+
+            edit_menu = root.nametowidget(app.menubar.entrycget("Edit", "menu"))
+            last_idx = edit_menu.index(tk.END)
+            labels = [
+                edit_menu.entrycget(i, "label")
+                for i in range((last_idx if last_idx is not None else -1) + 1)
+                if edit_menu.type(i) != "separator"
+            ]
+            for expected in ("Find...", "Filter...", "Find Next", "Find Previous"):
+                self.assertIn(expected, labels)
+
+            app.close_all_tabs()
+            self.assertIsNone(app._active_tab())
+            app._open_search()
+            app._open_search(filter_mode=True)
+            app._find_next()
+            app._find_prev()
+            app._on_close_app()
+
 
 class TestUpdater(unittest.TestCase):
     def test_version_parsing_and_comparison(self) -> None:

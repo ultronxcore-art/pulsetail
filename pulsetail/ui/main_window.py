@@ -8,7 +8,7 @@ import threading
 import tkinter as tk
 from collections import deque
 from tkinter import filedialog, messagebox, ttk
-from typing import Deque, List, Optional, Tuple
+from typing import Callable, Deque, List, Optional, Tuple
 
 from ..cli import CliOptions
 from ..highlighter import HighlightEngine
@@ -165,6 +165,19 @@ class MainWindow:
         # Edit
         edit_menu = tk.Menu(self.menubar, tearoff=0)
         edit_menu.add_command(label="Copy", accelerator="Ctrl+C", command=self._copy_active)
+        edit_menu.add_separator()
+        edit_menu.add_command(
+            label="Find...",
+            accelerator="Ctrl+F",
+            command=lambda: self._open_search(filter_mode=False),
+        )
+        edit_menu.add_command(
+            label="Filter...",
+            accelerator="Ctrl+Shift+F",
+            command=lambda: self._open_search(filter_mode=True),
+        )
+        edit_menu.add_command(label="Find Next", accelerator="F3", command=self._find_next)
+        edit_menu.add_command(label="Find Previous", accelerator="Shift+F3", command=self._find_prev)
         self.menubar.add_cascade(label="Edit", menu=edit_menu)
 
         # View
@@ -361,6 +374,20 @@ class MainWindow:
         self.root.bind("<Control-o>", lambda _e: self._open_file_dialog())
         self.root.bind("<Control-w>", lambda _e: self.close_active_tab())
         self.root.bind("<Alt-m>", lambda _e: self._toggle_menu_shortcut())
+
+        def _handle(fn: Callable[[], None]) -> Callable[[tk.Event], str]:
+            def _callback(_event: tk.Event) -> str:
+                fn()
+                return "break"
+
+            return _callback
+
+        self.root.bind("<Control-f>", _handle(lambda: self._open_search(filter_mode=False)))
+        self.root.bind("<Control-F>", _handle(lambda: self._open_search(filter_mode=False)))
+        self.root.bind("<Control-Shift-F>", _handle(lambda: self._open_search(filter_mode=True)))
+        self.root.bind("<Control-Shift-f>", _handle(lambda: self._open_search(filter_mode=True)))
+        self.root.bind("<F3>", _handle(self._find_next))
+        self.root.bind("<Shift-F3>", _handle(self._find_prev))
 
     # ------------------------------------------------------------------
     # File & Tab Management
@@ -656,8 +683,11 @@ class MainWindow:
                 fg="#991B1B",
             )
         else:
+            info_text = f"{tab.file_path}  —  {tab.line_count} lines, {tab.file_size:,} B"
+            if tab.is_filtered:
+                info_text += f"  [Filtered: {tab.visible_line_count}/{tab.total_line_count}]"
             self.info_bar.configure(
-                text=f"{tab.file_path}  —  {tab.line_count} lines, {tab.file_size:,} B",
+                text=info_text,
                 bg=self.palette.bg_elevated,
                 fg=self.palette.fg_primary,
             )
@@ -698,6 +728,21 @@ class MainWindow:
         tab = self._active_tab()
         if tab is not None:
             tab.copy_selection()
+
+    def _open_search(self, filter_mode: bool = False) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.open_search_bar(filter_mode=filter_mode)
+
+    def _find_next(self) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.find_next()
+
+    def _find_prev(self) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.find_prev()
 
     def _toggle_always_on_top(self) -> None:
         self.prefs.always_on_top = self.always_on_top_var.get()
