@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import List
+from typing import Dict, List
 
 
 class FileStatus(Enum):
@@ -87,4 +87,5 @@ class AppPreferences:
     )
     recent_files: List[str] = field(default_factory=list)
     open_files: List[str] = field(default_factory=list)
+    open_file_encodings: Dict[str, str] = field(default_factory=dict)
     current_tab_index: int = 0

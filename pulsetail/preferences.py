@@ -111,6 +111,9 @@ def _dict_to_prefs(data: Dict[str, Any]) -> AppPreferences:
     if isinstance(data.get("open_files"), list):
         prefs.open_files = [str(p) for p in data["open_files"]]
 
+    if isinstance(data.get("open_file_encodings"), dict):
+        prefs.open_file_encodings = {str(k): str(v) for k, v in data["open_file_encodings"].items()}
+
     return prefs
 
 

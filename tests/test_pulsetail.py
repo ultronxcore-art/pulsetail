@@ -184,6 +184,33 @@ class TestPreferencesAndCli(unittest.TestCase):
             self.assertFalse(loaded.highlight_rules[0].ignore_case)
             self.assertFalse(loaded.highlight_rules[1].use_regex)
 
+    def test_open_file_encodings_roundtrip_and_default(self) -> None:
+        self.assertEqual(AppPreferences().open_file_encodings, {})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = os.path.join(tmp, "prefs.json")
+            prefs = AppPreferences(
+                open_file_encodings={
+                    r"C:\logs\app.log": "utf-8",
+                    r"C:\logs\legacy.log": "cp1252",
+                }
+            )
+            PreferencesManager.save_to_file(prefs, cfg)
+            loaded = PreferencesManager.load_from_file(cfg)
+            self.assertEqual(
+                loaded.open_file_encodings,
+                {
+                    r"C:\logs\app.log": "utf-8",
+                    r"C:\logs\legacy.log": "cp1252",
+                },
+            )
+
+            # Non-dict value in JSON should fall back to default empty dict
+            with open(cfg, "w", encoding="utf-8") as handle:
+                handle.write('{"config_version": 3, "open_file_encodings": ["utf-8"]}')
+            fallback = PreferencesManager.load_from_file(cfg)
+            self.assertEqual(fallback.open_file_encodings, {})
+
     def test_cli_parsing(self) -> None:
         opts = parse_args(
             [
