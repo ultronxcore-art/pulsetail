@@ -174,6 +174,15 @@ class TestMainWindowSmoke(unittest.TestCase):
 
             app.close_all_tabs()
             self.assertEqual(len(app.tabs), 0)
+
+            # Simulate dropping a file alongside a directory and a non-existent path
+            dropped_log = os.path.join(tmp, "dropped.log")
+            with open(dropped_log, "w", encoding="utf-8") as f:
+                f.write("INFO dropped\n")
+            app.open_dropped_files([tmp, os.path.join(tmp, "missing.log"), dropped_log])
+            self.assertEqual(len(app.tabs), 1)
+            self.assertEqual(app.tabs[0].file_path, os.path.abspath(dropped_log))
+
             app._on_close_app()
 
 

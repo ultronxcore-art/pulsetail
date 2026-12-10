@@ -19,6 +19,7 @@ from ..preferences import PreferencesManager
 from .dialogs import AboutDialog, CliUsageDialog, HighlightingDialog, OptionsDialog
 from .log_view import LogViewerTab
 from .theme import ThemePalette, apply_ttk_theme, get_palette
+from .win_dnd import WindowsFileDropHandler
 
 
 class MainWindow:
@@ -46,6 +47,9 @@ class MainWindow:
         self._build_menu()
         self._build_layout()
         self._bind_shortcuts()
+
+        self._drop_handler = WindowsFileDropHandler(self.root, self.open_dropped_files)
+        self._drop_handler.attach()
 
         # Open CLI-specified files or restore previous session files.
         initial_files = cli.files if cli.files else [p for p in self.prefs.open_files if os.path.exists(p)]
@@ -314,6 +318,12 @@ class MainWindow:
         )
         for path in paths:
             self.open_file(path, activate=True)
+
+    def open_dropped_files(self, paths: List[str]) -> None:
+        """Open valid files dropped onto the application window."""
+        for path in paths:
+            if os.path.isfile(path):
+                self.open_file(path, activate=True)
 
     def open_file(self, path: str, activate: bool = True) -> None:
         abs_path = os.path.abspath(path)
@@ -680,6 +690,7 @@ class MainWindow:
     def _on_close_app(self) -> None:
         if self._poll_job is not None:
             self.root.after_cancel(self._poll_job)
+        self._drop_handler.detach()
         self._capture_session_state()
         try:
             PreferencesManager.save_to_file(self.prefs, self.config_path)
