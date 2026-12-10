@@ -40,11 +40,15 @@ class LogFileReader:
         self.last_mtime_ns: Optional[int] = None
         self._initialized: bool = False
 
+    def reset(self) -> None:
+        """Reset reader state so the file is reloaded on the next poll."""
+        self.offset = 0
+        self._initialized = False
+
     def set_encoding(self, encoding: str) -> None:
         """Change decoding encoding and reset offset so the file can be reloaded."""
         self.encoding = encoding
-        self.offset = 0
-        self._initialized = False
+        self.reset()
 
     def poll(self) -> FilePollResult:
         """Check the file for new bytes, truncation, or access errors."""

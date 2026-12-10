@@ -113,11 +113,14 @@ class LogViewerTab(ttk.Frame):
         self.text.bind("<Button-5>", self._on_user_scroll)
 
     def _on_key_press(self, event: tk.Event) -> Optional[str]:
-        # Allow Ctrl+C, Ctrl+A, Ctrl+F, F3, and navigation keys; block edits.
+        # Allow copy/select/search/clear/tab shortcuts, F3/F5, and navigation keys; block edits.
         ctrl = (event.state & 0x4) != 0
-        if ctrl and event.keysym.lower() in ("c", "a", "f"):
+        if ctrl and (
+            event.keysym.lower() in ("c", "a", "f", "l")
+            or event.keysym in ("Tab", "ISO_Left_Tab", "1", "2", "3", "4", "5", "6", "7", "8", "9")
+        ):
             return None
-        if event.keysym == "F3":
+        if event.keysym in ("F3", "F5"):
             return None
         if event.keysym in (
             "Up",
@@ -448,6 +451,23 @@ class LogViewerTab(ttk.Frame):
             self.encoding = encoding
             self.reader.set_encoding(encoding)
             self.poll_and_update()
+
+    def clear_view(self) -> None:
+        """Clear displayed lines and search state without touching disk or reader offset."""
+        self._clear_text_and_gutter()
+        self._raw_lines.clear()
+        self._trailing_incomplete = False
+        self._clear_search_tags()
+        self._update_search_status()
+        if self.on_state_change:
+            self.on_state_change()
+
+    def reload_file(self) -> None:
+        """Reset reader offset and reload the file from disk."""
+        self.reader.reset()
+        self.poll_and_update()
+        if self.on_state_change:
+            self.on_state_change()
 
     def copy_selection(self) -> None:
         try:

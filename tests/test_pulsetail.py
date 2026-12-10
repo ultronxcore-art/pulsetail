@@ -934,6 +934,87 @@ class TestLogViewerSearchAndFilter(unittest.TestCase):
         self.assertIsNone(tab._on_key_press(f3_evt))
         self.assertEqual(tab._on_key_press(edit_evt), "break")
 
+    def test_clear_view_and_reload_file(self) -> None:
+        state_changes: list[str] = []
+        _, tab, log_path = self._create_tab("INFO one\nERROR two\n")
+        tab.on_state_change = lambda: state_changes.append("changed")
+        tab.poll_and_update()
+        self.assertEqual(tab.total_line_count, 2)
+        offset_before = tab.reader.offset
+        self.assertGreater(offset_before, 0)
+
+        # Clear view while search is active
+        tab.set_search_query(SearchQuery(text="ERROR"))
+        self.assertEqual(tab.search_bar.status_label.cget("text"), "1 / 1")
+
+        state_changes.clear()
+        tab.clear_view()
+        self.assertEqual(tab.text.get("1.0", "end-1c"), "")
+        self.assertEqual(tab.gutter.get("1.0", "end-1c"), "")
+        self.assertEqual(tab.total_line_count, 0)
+        self.assertEqual(tab.visible_line_count, 0)
+        self.assertEqual(tab.text.tag_ranges("search_match"), ())
+        self.assertEqual(tab.text.tag_ranges("search_current"), ())
+        self.assertEqual(tab.search_bar.status_label.cget("text"), "0 / 0")
+        self.assertEqual(tab.reader.offset, offset_before)
+        self.assertEqual(state_changes, ["changed"])
+
+        # Appending a new line shows only the new line
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write("INFO three\n")
+        tab.poll_and_update()
+        self.assertEqual(tab.total_line_count, 1)
+        self.assertEqual(tab.text.get("1.0", "end-1c").splitlines(), ["INFO three"])
+        self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["1"])
+
+        # Clear view while filtered
+        tab.set_search_query(SearchQuery(text="ERROR", filter_mode=True))
+        state_changes.clear()
+        tab.clear_view()
+        self.assertEqual(tab.text.get("1.0", "end-1c"), "")
+        self.assertEqual(tab.gutter.get("1.0", "end-1c"), "")
+        self.assertEqual(tab.total_line_count, 0)
+        self.assertEqual(tab.search_bar.status_label.cget("text"), "0 lines")
+        self.assertEqual(state_changes, ["changed"])
+
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write("INFO four\nERROR five\n")
+        tab.poll_and_update()
+        self.assertEqual(tab.total_line_count, 2)
+        self.assertEqual(tab.visible_line_count, 1)
+        self.assertEqual(tab.text.get("1.0", "end-1c").splitlines(), ["ERROR five"])
+        self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["2"])
+        self.assertEqual(tab.search_bar.status_label.cget("text"), "1 lines")
+
+        # Reload file restores all lines from disk
+        tab.set_search_query(SearchQuery())
+        state_changes.clear()
+        tab.reload_file()
+        self.assertEqual(tab.total_line_count, 5)
+        self.assertEqual(
+            tab.text.get("1.0", "end-1c").splitlines(),
+            ["INFO one", "ERROR two", "INFO three", "INFO four", "ERROR five"],
+        )
+        self.assertEqual(state_changes, ["changed"])
+
+        # _on_key_press passthrough for Ctrl+L, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1..9, F5
+        for evt in (
+            mock.Mock(state=0x4, keysym="l"),
+            mock.Mock(state=0x4, keysym="L"),
+            mock.Mock(state=0x4, keysym="Tab"),
+            mock.Mock(state=0x5, keysym="ISO_Left_Tab"),
+            mock.Mock(state=0x0, keysym="F5"),
+            *[mock.Mock(state=0x4, keysym=str(n)) for n in range(1, 10)],
+        ):
+            self.assertIsNone(tab._on_key_press(evt), f"Expected passthrough for {evt.keysym}")
+
+        for blocked in (
+            mock.Mock(state=0x0, keysym="l"),
+            mock.Mock(state=0x0, keysym="Tab"),
+            mock.Mock(state=0x0, keysym="1"),
+        ):
+            self.assertEqual(tab._on_key_press(blocked), "break")
+
 
 if __name__ == "__main__":
     unittest.main()
