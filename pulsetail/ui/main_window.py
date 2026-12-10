@@ -36,6 +36,7 @@ class MainWindow:
         self.tabs: List[LogViewerTab] = []
         self.active_index: int = -1
         self._poll_job: Optional[str] = None
+        self._drop_job: Optional[str] = None
 
         self.root.title("PulseTail")
         self._apply_window_icon()
@@ -48,7 +49,7 @@ class MainWindow:
         self._build_layout()
         self._bind_shortcuts()
 
-        self._drop_handler = WindowsFileDropHandler(self.root, self.open_dropped_files)
+        self._drop_handler = WindowsFileDropHandler(self.root)
         self._drop_handler.attach()
 
         # Open CLI-specified files or restore previous session files.
@@ -61,6 +62,7 @@ class MainWindow:
 
         self._refresh_empty_state()
         self._schedule_poll()
+        self._schedule_drop_poll()
 
     # ------------------------------------------------------------------
     # Window geometry & tiling
@@ -482,6 +484,15 @@ class MainWindow:
     def _schedule_poll(self) -> None:
         self._poll_job = self.root.after(self.prefs.update_interval_ms, self._poll_tabs)
 
+    def _schedule_drop_poll(self) -> None:
+        self._drop_job = self.root.after(100, self._poll_drops)
+
+    def _poll_drops(self) -> None:
+        pending = self._drop_handler.pop_pending()
+        if pending:
+            self.open_dropped_files(pending)
+        self._schedule_drop_poll()
+
     def _poll_tabs(self) -> None:
         needs_tab_refresh = False
         for idx, tab in enumerate(self.tabs):
@@ -690,6 +701,8 @@ class MainWindow:
     def _on_close_app(self) -> None:
         if self._poll_job is not None:
             self.root.after_cancel(self._poll_job)
+        if self._drop_job is not None:
+            self.root.after_cancel(self._drop_job)
         self._drop_handler.detach()
         self._capture_session_state()
         try:
