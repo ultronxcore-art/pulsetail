@@ -398,6 +398,135 @@ class TestMainWindowSmoke(unittest.TestCase):
             app._find_prev()
             app._on_close_app()
 
+    def test_tab_shortcuts_clear_reload_and_encoding_session(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log1 = os.path.join(tmp, "one.log")
+            log2 = os.path.join(tmp, "two.log")
+            cfg_path = os.path.join(tmp, "cfg.json")
+            with open(log1, "w", encoding="utf-8") as f:
+                f.write("line1\nline2\n")
+            with open(log2, "wb") as f:
+                f.write("café\n".encode("cp1252"))
+
+            root = tk.Tk()
+            root.withdraw()
+            app = MainWindow(root, parse_args(["--config", cfg_path, log1, log2]))
+
+            expected_seqs = [
+                "<Control-l>",
+                "<Control-L>",
+                "<F5>",
+                "<Control-Tab>",
+                "<Control-Shift-Tab>",
+                "<Control-ISO_Left_Tab>",
+            ] + [f"<Control-Key-{n}>" for n in range(1, 10)]
+            for seq in expected_seqs:
+                self.assertTrue(bool(root.bind(seq)), f"Missing binding for {seq}")
+
+            edit_menu = root.nametowidget(app.menubar.entrycget("Edit", "menu"))
+            edit_last = edit_menu.index(tk.END)
+            edit_labels = [
+                edit_menu.entrycget(i, "label")
+                for i in range((edit_last if edit_last is not None else -1) + 1)
+                if edit_menu.type(i) != "separator"
+            ]
+            self.assertIn("Clear View", edit_labels)
+
+            view_menu = root.nametowidget(app.menubar.entrycget("View", "menu"))
+            view_last = view_menu.index(tk.END)
+            view_labels = [
+                view_menu.entrycget(i, "label")
+                for i in range((view_last if view_last is not None else -1) + 1)
+                if view_menu.type(i) != "separator"
+            ]
+            self.assertIn("Reload", view_labels)
+
+            # Tab cycling & number selection
+            app.select_tab(0)
+            self.assertEqual(app.active_index, 0)
+            app._cycle_tab(1)
+            self.assertEqual(app.active_index, 1)
+            app._cycle_tab(1)
+            self.assertEqual(app.active_index, 0)
+            app._cycle_tab(-1)
+            self.assertEqual(app.active_index, 1)
+            app._select_tab_number(1)
+            self.assertEqual(app.active_index, 0)
+            app._select_tab_number(2)
+            self.assertEqual(app.active_index, 1)
+            app._select_tab_number(9)
+            self.assertEqual(app.active_index, 1)
+
+            # Clear View & Reload active tab
+            app.select_tab(0)
+            tab0 = app.tabs[0]
+            self.assertIn("line1", tab0.text.get("1.0", tk.END))
+            app._clear_active_view()
+            self.assertEqual(tab0.text.get("1.0", "end-1c"), "")
+            app._reload_active_tab()
+            self.assertIn("line1", tab0.text.get("1.0", tk.END))
+
+            # Copy Full Path
+            app._copy_tab_path(0)
+            self.assertEqual(root.clipboard_get(), tab0.file_path)
+
+            # Tab context menu
+            captured_menus = []
+            with mock.patch.object(
+                tk.Menu,
+                "tk_popup",
+                autospec=True,
+                side_effect=lambda menu_self, _x, _y: captured_menus.append(menu_self),
+            ):
+                app.select_tab(1)
+                app._show_tab_context_menu(mock.Mock(x_root=10, y_root=20), 0)
+            self.assertEqual(app.active_index, 0)
+            self.assertEqual(len(captured_menus), 1)
+            ctx_menu = captured_menus[0]
+            ctx_last = ctx_menu.index(tk.END)
+            ctx_labels = [
+                ctx_menu.entrycget(i, "label")
+                for i in range((ctx_last if ctx_last is not None else -1) + 1)
+                if ctx_menu.type(i) != "separator"
+            ]
+            self.assertEqual(
+                ctx_labels,
+                [
+                    "Reload",
+                    "Clear View",
+                    "Copy Full Path",
+                    "Open Containing Folder",
+                    "Close",
+                    "Close Others",
+                    "Close All",
+                ],
+            )
+
+            # Open Containing Folder
+            with mock.patch("pulsetail.ui.main_window.subprocess.Popen") as popen_mock:
+                app._open_containing_folder(0)
+                popen_mock.assert_called_once_with(
+                    ["explorer", f"/select,{os.path.normpath(tab0.file_path)}"]
+                )
+                popen_mock.side_effect = OSError("boom")
+                app._open_containing_folder(0)
+                app._open_containing_folder(99)
+
+            # Session encoding persistence
+            app.select_tab(1)
+            app._set_active_encoding("ansi")
+            self.assertEqual(app.tabs[1].encoding, "ansi")
+            app._on_close_app()
+
+            root2 = tk.Tk()
+            root2.withdraw()
+            app2 = MainWindow(root2, parse_args(["--config", cfg_path]))
+            self.assertEqual(len(app2.tabs), 2)
+            self.assertEqual(app2.tabs[0].encoding, "utf-8")
+            self.assertEqual(app2.tabs[1].encoding, "ansi")
+            self.assertIn("café", app2.tabs[1].text.get("1.0", tk.END))
+            app2._on_close_app()
+
 
 class TestUpdater(unittest.TestCase):
     def test_version_parsing_and_comparison(self) -> None:

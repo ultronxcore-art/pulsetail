@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import threading
 import tkinter as tk
@@ -178,6 +179,8 @@ class MainWindow:
         )
         edit_menu.add_command(label="Find Next", accelerator="F3", command=self._find_next)
         edit_menu.add_command(label="Find Previous", accelerator="Shift+F3", command=self._find_prev)
+        edit_menu.add_separator()
+        edit_menu.add_command(label="Clear View", accelerator="Ctrl+L", command=self._clear_active_view)
         self.menubar.add_cascade(label="Edit", menu=edit_menu)
 
         # View
@@ -210,6 +213,7 @@ class MainWindow:
         )
         view_menu.add_cascade(label="Encoding", menu=enc_menu)
         view_menu.add_separator()
+        view_menu.add_command(label="Reload", accelerator="F5", command=self._reload_active_tab)
         view_menu.add_command(label="Jump to Top", command=self._jump_top)
         view_menu.add_command(label="Jump to Bottom", command=self._jump_bottom)
         view_menu.add_separator()
@@ -388,6 +392,17 @@ class MainWindow:
         self.root.bind("<Control-Shift-f>", _handle(lambda: self._open_search(filter_mode=True)))
         self.root.bind("<F3>", _handle(self._find_next))
         self.root.bind("<Shift-F3>", _handle(self._find_prev))
+        self.root.bind("<Control-l>", _handle(self._clear_active_view))
+        self.root.bind("<Control-L>", _handle(self._clear_active_view))
+        self.root.bind("<F5>", _handle(self._reload_active_tab))
+        self.root.bind("<Control-Tab>", _handle(lambda: self._cycle_tab(1)))
+        self.root.bind("<Control-Shift-Tab>", _handle(lambda: self._cycle_tab(-1)))
+        self.root.bind("<Control-ISO_Left_Tab>", _handle(lambda: self._cycle_tab(-1)))
+        for n in range(1, 10):
+            self.root.bind(
+                f"<Control-Key-{n}>",
+                _handle(lambda num=n: self._select_tab_number(num)),
+            )
 
     # ------------------------------------------------------------------
     # File & Tab Management
@@ -406,7 +421,9 @@ class MainWindow:
             if os.path.isfile(path):
                 self.open_file(path, activate=True)
 
-    def open_file(self, path: str, activate: bool = True) -> None:
+    def open_file(
+        self, path: str, activate: bool = True, encoding: Optional[str] = None
+    ) -> None:
         abs_path = os.path.abspath(path)
         for idx, existing in enumerate(self.tabs):
             if existing.file_path == abs_path:
@@ -422,6 +439,14 @@ class MainWindow:
             self.palette,
             on_state_change=self._sync_controls_from_active,
         )
+        resolved_encoding = (
+            encoding
+            if encoding is not None
+            else self.prefs.open_file_encodings.get(abs_path)
+        )
+        if resolved_encoding in ("utf-8", "ansi", "ascii") and resolved_encoding != "utf-8":
+            tab.encoding = resolved_encoding
+            tab.reader.set_encoding(resolved_encoding)
         tab.poll_and_update()
         self.tabs.append(tab)
         self._record_recent_file(abs_path)
@@ -539,10 +564,57 @@ class MainWindow:
     def _show_tab_context_menu(self, event: tk.Event, index: int) -> None:
         self.select_tab(index)
         menu = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label="Reload", command=lambda: self._reload_tab(index))
+        menu.add_command(label="Clear View", command=lambda: self._clear_tab_view(index))
+        menu.add_separator()
+        menu.add_command(label="Copy Full Path", command=lambda: self._copy_tab_path(index))
+        menu.add_command(
+            label="Open Containing Folder",
+            command=lambda: self._open_containing_folder(index),
+        )
+        menu.add_separator()
         menu.add_command(label="Close", command=lambda: self.close_tab(index))
         menu.add_command(label="Close Others", command=self.close_other_tabs)
         menu.add_command(label="Close All", command=self.close_all_tabs)
         menu.tk_popup(event.x_root, event.y_root)
+
+    def _clear_active_view(self) -> None:
+        self._clear_tab_view(self.active_index)
+
+    def _clear_tab_view(self, index: int) -> None:
+        if 0 <= index < len(self.tabs):
+            self.tabs[index].clear_view()
+
+    def _reload_active_tab(self) -> None:
+        self._reload_tab(self.active_index)
+
+    def _reload_tab(self, index: int) -> None:
+        if 0 <= index < len(self.tabs):
+            self.tabs[index].reload_file()
+
+    def _cycle_tab(self, delta: int) -> None:
+        if len(self.tabs) <= 1:
+            return
+        self.select_tab((self.active_index + delta) % len(self.tabs))
+
+    def _select_tab_number(self, number: int) -> None:
+        idx = number - 1
+        if 0 <= idx < len(self.tabs):
+            self.select_tab(idx)
+
+    def _copy_tab_path(self, index: int) -> None:
+        if 0 <= index < len(self.tabs):
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.tabs[index].file_path)
+
+    def _open_containing_folder(self, index: int) -> None:
+        if not (0 <= index < len(self.tabs)):
+            return
+        path = os.path.normpath(self.tabs[index].file_path)
+        try:
+            subprocess.Popen(["explorer", f"/select,{path}"])
+        except OSError:
+            pass
 
     def _status_color(self, status: FileStatus) -> str:
         if status == FileStatus.ERROR:
@@ -848,6 +920,7 @@ class MainWindow:
 
     def _capture_session_state(self) -> None:
         self.prefs.open_files = [tab.file_path for tab in self.tabs]
+        self.prefs.open_file_encodings = {tab.file_path: tab.encoding for tab in self.tabs}
         self.prefs.current_tab_index = max(0, self.active_index)
         if self.prefs.save_window_position:
             state = "normal"
