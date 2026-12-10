@@ -73,6 +73,7 @@ class AppPreferences:
     tab_position: str = "top"  # "top" or "bottom"
     tab_show_threshold: TabShowThreshold = TabShowThreshold.AT_LEAST_ONE
     save_window_position: bool = True
+    check_updates_on_startup: bool = True
     max_recent_files: int = 10
     theme: str = "light"
     config_version: int = 3

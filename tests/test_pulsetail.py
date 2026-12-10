@@ -22,6 +22,7 @@ from pulsetail.models import (
 from pulsetail.preferences import PreferencesManager
 from pulsetail.tailer import LogFileReader
 from pulsetail.ui.main_window import MainWindow
+from pulsetail.updater import UpdateInfo, is_newer_version, parse_release_payload, parse_version
 
 
 class TestLogFileReader(unittest.TestCase):
@@ -118,6 +119,7 @@ class TestPreferencesAndCli(unittest.TestCase):
                 update_interval_ms=500,
                 follow_tail_deactivate=FollowDeactivateMode.ON_SELECT,
                 tab_show_threshold=TabShowThreshold.AT_LEAST_TWO,
+                check_updates_on_startup=False,
                 recent_files=["a.log", "b.log"],
             )
             PreferencesManager.save_to_file(prefs, cfg)
@@ -128,6 +130,7 @@ class TestPreferencesAndCli(unittest.TestCase):
             self.assertEqual(loaded.update_interval_ms, 500)
             self.assertEqual(loaded.follow_tail_deactivate, FollowDeactivateMode.ON_SELECT)
             self.assertEqual(loaded.tab_show_threshold, TabShowThreshold.AT_LEAST_TWO)
+            self.assertFalse(loaded.check_updates_on_startup)
             self.assertEqual(loaded.recent_files, ["a.log", "b.log"])
 
     def test_cli_parsing(self) -> None:
@@ -227,6 +230,57 @@ class TestMainWindowSmoke(unittest.TestCase):
 
             self.assertEqual(len(app.prefs.open_files), 1)
             self.assertEqual(app.prefs.open_files[0], os.path.abspath(dropped_log))
+
+    def test_update_banner_show_and_dismiss(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "cfg.json")
+            root = tk.Tk()
+            root.withdraw()
+            app = MainWindow(root, parse_args(["--config", cfg_path]))
+
+            info = UpdateInfo(
+                current_version="1.0.2",
+                latest_version="1.0.3",
+                update_available=True,
+                release_url="https://github.com/ultronxcore-art/pulsetail/releases/tag/v1.0.3",
+                download_url="https://github.com/ultronxcore-art/pulsetail/releases/download/v1.0.3/PulseTail.exe",
+                release_notes="Added update checker.",
+            )
+            app._handle_update_result(silent=True, info=info, err=None)
+            self.assertTrue(bool(app.update_banner.winfo_manager()))
+            self.assertIn("v1.0.3", app.update_banner_label.cget("text"))
+
+            app._dismiss_update_banner()
+            self.assertFalse(bool(app.update_banner.winfo_manager()))
+            app._on_close_app()
+
+
+class TestUpdater(unittest.TestCase):
+    def test_version_parsing_and_comparison(self) -> None:
+        self.assertEqual(parse_version("v1.0.2"), (1, 0, 2))
+        self.assertEqual(parse_version("1.2.3-beta"), (1, 2, 3))
+        self.assertTrue(is_newer_version("v1.0.3", "1.0.2"))
+        self.assertTrue(is_newer_version("1.1.0", "1.0.9"))
+        self.assertFalse(is_newer_version("v1.0.2", "1.0.2"))
+        self.assertFalse(is_newer_version("1.0.1", "1.0.2"))
+
+    def test_parse_release_payload(self) -> None:
+        payload = {
+            "tag_name": "v1.0.3",
+            "html_url": "https://github.com/ultronxcore-art/pulsetail/releases/tag/v1.0.3",
+            "body": "Release notes here",
+            "assets": [
+                {
+                    "name": "PulseTail.exe",
+                    "browser_download_url": "https://example.com/PulseTail.exe",
+                }
+            ],
+        }
+        info = parse_release_payload(payload, current_version="1.0.2")
+        self.assertTrue(info.update_available)
+        self.assertEqual(info.latest_version, "1.0.3")
+        self.assertEqual(info.download_url, "https://example.com/PulseTail.exe")
+        self.assertEqual(info.release_notes, "Release notes here")
 
 
 if __name__ == "__main__":
