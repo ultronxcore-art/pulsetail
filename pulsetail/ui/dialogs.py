@@ -6,7 +6,7 @@ import copy
 import tkinter as tk
 import webbrowser
 from tkinter import colorchooser, font as tkfont, ttk
-from typing import Callable, List
+from typing import Callable, List, Optional
 
 from .. import __version__
 from ..models import (
@@ -438,7 +438,12 @@ class CliUsageDialog(tk.Toplevel):
 class AboutDialog(tk.Toplevel):
     """Displays original About information for PulseTail."""
 
-    def __init__(self, parent: tk.Tk, palette: ThemePalette) -> None:
+    def __init__(
+        self,
+        parent: tk.Tk,
+        palette: ThemePalette,
+        on_check_updates: Optional[Callable[[], None]] = None,
+    ) -> None:
         super().__init__(parent)
         self.title("About PulseTail")
         _center_on_parent(self, parent, 400, 210)
@@ -455,7 +460,18 @@ class AboutDialog(tk.Toplevel):
             frame,
             text="An independent, real-time multi-tab log file viewer\nbuilt from scratch in Python & Tkinter.",
         ).pack(anchor="w")
-        ttk.Button(frame, text="Close", command=self.destroy).pack(side=tk.RIGHT, pady=(18, 0))
+
+        btns = ttk.Frame(frame)
+        btns.pack(fill=tk.X, pady=(18, 0))
+        ttk.Button(btns, text="Close", command=self.destroy).pack(side=tk.RIGHT)
+        if on_check_updates is not None:
+            def _check() -> None:
+                self.destroy()
+                on_check_updates()
+
+            ttk.Button(btns, text="Check for Updates...", command=_check).pack(
+                side=tk.RIGHT, padx=(0, 6)
+            )
 
 
 class UpdateDialog(tk.Toplevel):

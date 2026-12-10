@@ -238,7 +238,11 @@ class MainWindow:
         help_menu.add_separator()
         help_menu.add_command(
             label="About PulseTail",
-            command=lambda: AboutDialog(self.root, self.palette),
+            command=lambda: AboutDialog(
+                self.root,
+                self.palette,
+                on_check_updates=lambda: self._start_update_check(silent=False),
+            ),
         )
         self.menubar.add_cascade(label="Help", menu=help_menu)
 
