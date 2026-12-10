@@ -46,6 +46,7 @@ def _dict_to_prefs(data: Dict[str, Any]) -> AppPreferences:
         "follow_tail_auto_activate",
         "tab_position",
         "save_window_position",
+        "check_updates_on_startup",
         "max_recent_files",
         "theme",
         "config_version",

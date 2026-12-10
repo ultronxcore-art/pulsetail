@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import tkinter as tk
+import webbrowser
 from tkinter import colorchooser, font as tkfont, ttk
 from typing import Callable, List
 
@@ -14,6 +15,7 @@ from ..models import (
     HighlightRule,
     TabShowThreshold,
 )
+from ..updater import UpdateInfo
 from .theme import ThemePalette
 
 
@@ -223,7 +225,7 @@ class OptionsDialog(tk.Toplevel):
     ) -> None:
         super().__init__(parent)
         self.title("Options — PulseTail")
-        _center_on_parent(self, parent, 520, 520)
+        _center_on_parent(self, parent, 520, 545)
         self.transient(parent)
         self.grab_set()
         self.configure(bg=palette.bg_root)
@@ -331,6 +333,7 @@ class OptionsDialog(tk.Toplevel):
 
         self.always_on_top_var = tk.BooleanVar(value=self.prefs.always_on_top)
         self.save_pos_var = tk.BooleanVar(value=self.prefs.save_window_position)
+        self.check_updates_var = tk.BooleanVar(value=self.prefs.check_updates_on_startup)
         self.theme_var = tk.StringVar(value=self.prefs.theme)
 
         ttk.Checkbutton(win_grp, text="Always on top", variable=self.always_on_top_var).grid(
@@ -347,6 +350,9 @@ class OptionsDialog(tk.Toplevel):
             values=["dark", "light"],
             width=12,
         ).grid(row=1, column=1, sticky="w", pady=(6, 0), padx=(12, 0))
+        ttk.Checkbutton(
+            win_grp, text="Check for updates on startup", variable=self.check_updates_var
+        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         # Buttons
         btns = ttk.Frame(container)
@@ -370,6 +376,7 @@ class OptionsDialog(tk.Toplevel):
         self.tab_thresh_var.set(defaults.tab_show_threshold.value)
         self.always_on_top_var.set(defaults.always_on_top)
         self.save_pos_var.set(defaults.save_window_position)
+        self.check_updates_var.set(defaults.check_updates_on_startup)
         self.theme_var.set(defaults.theme)
 
     def _apply(self) -> None:
@@ -386,6 +393,7 @@ class OptionsDialog(tk.Toplevel):
         self.prefs.tab_show_threshold = TabShowThreshold(self.tab_thresh_var.get())
         self.prefs.always_on_top = self.always_on_top_var.get()
         self.prefs.save_window_position = self.save_pos_var.get()
+        self.prefs.check_updates_on_startup = self.check_updates_var.get()
         self.prefs.theme = self.theme_var.get()
         self.on_apply(self.prefs)
         self.destroy()
@@ -448,3 +456,61 @@ class AboutDialog(tk.Toplevel):
             text="An independent, real-time multi-tab log file viewer\nbuilt from scratch in Python & Tkinter.",
         ).pack(anchor="w")
         ttk.Button(frame, text="Close", command=self.destroy).pack(side=tk.RIGHT, pady=(18, 0))
+
+
+class UpdateDialog(tk.Toplevel):
+    """Displays details about an available PulseTail update."""
+
+    def __init__(self, parent: tk.Tk, info: UpdateInfo, palette: ThemePalette) -> None:
+        super().__init__(parent)
+        self.title("Update Available — PulseTail")
+        height = 320 if info.release_notes else 190
+        _center_on_parent(self, parent, 460, height)
+        self.transient(parent)
+        self.configure(bg=palette.bg_root)
+
+        frame = ttk.Frame(self, padding=16)
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(
+            frame,
+            text=f"PulseTail v{info.latest_version} is available!",
+            font=("Segoe UI", 13, "bold"),
+        ).pack(anchor="w")
+        ttk.Label(
+            frame,
+            text=f"Installed version: v{info.current_version}",
+            foreground=palette.accent,
+        ).pack(anchor="w", pady=(2, 10))
+
+        if info.release_notes:
+            ttk.Label(frame, text="Release notes:").pack(anchor="w", pady=(0, 4))
+            notes = tk.Text(
+                frame,
+                height=7,
+                wrap=tk.WORD,
+                bg=palette.bg_surface,
+                fg=palette.fg_primary,
+                relief="solid",
+                bd=1,
+                font=("Segoe UI", 9),
+            )
+            notes.insert("1.0", info.release_notes)
+            notes.configure(state=tk.DISABLED)
+            notes.pack(fill=tk.BOTH, expand=True, pady=(0, 12))
+
+        btns = ttk.Frame(frame)
+        btns.pack(fill=tk.X, side=tk.BOTTOM)
+        ttk.Button(btns, text="Close", command=self.destroy).pack(side=tk.RIGHT)
+        ttk.Button(
+            btns,
+            text="Open Release Page",
+            command=lambda: webbrowser.open(info.release_url),
+        ).pack(side=tk.RIGHT, padx=(0, 6))
+        if info.download_url:
+            ttk.Button(
+                btns,
+                text="Download PulseTail.exe",
+                style="Accent.TButton",
+                command=lambda: webbrowser.open(info.download_url),
+            ).pack(side=tk.RIGHT, padx=(0, 6))

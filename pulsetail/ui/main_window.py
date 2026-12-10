@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import tkinter as tk
+from collections import deque
 from tkinter import filedialog, messagebox, ttk
-from typing import List, Optional
+from typing import Deque, List, Optional, Tuple
 
 from ..cli import CliOptions
 from ..highlighter import HighlightEngine
@@ -16,7 +18,8 @@ from ..models import (
     TabShowThreshold,
 )
 from ..preferences import PreferencesManager
-from .dialogs import AboutDialog, CliUsageDialog, HighlightingDialog, OptionsDialog
+from ..updater import UpdateInfo, check_for_updates
+from .dialogs import AboutDialog, CliUsageDialog, HighlightingDialog, OptionsDialog, UpdateDialog
 from .log_view import LogViewerTab
 from .theme import ThemePalette, apply_ttk_theme, get_palette
 from .win_dnd import WindowsFileDropHandler
@@ -37,6 +40,11 @@ class MainWindow:
         self.active_index: int = -1
         self._poll_job: Optional[str] = None
         self._drop_job: Optional[str] = None
+        self._startup_update_job: Optional[str] = None
+        self._update_poll_job: Optional[str] = None
+        self._update_queue: Deque[Tuple[bool, Optional[UpdateInfo], Optional[str]]] = deque()
+        self._update_check_in_progress: bool = False
+        self._latest_update_info: Optional[UpdateInfo] = None
 
         self.root.title("PulseTail")
         self._apply_window_icon()
@@ -63,6 +71,10 @@ class MainWindow:
         self._refresh_empty_state()
         self._schedule_poll()
         self._schedule_drop_poll()
+        if self.prefs.check_updates_on_startup:
+            self._startup_update_job = self.root.after(
+                1500, lambda: self._start_update_check(silent=True)
+            )
 
     # ------------------------------------------------------------------
     # Window geometry & tiling
@@ -220,6 +232,11 @@ class MainWindow:
             command=lambda: CliUsageDialog(self.root, self.palette),
         )
         help_menu.add_command(
+            label="Check for Updates...",
+            command=lambda: self._start_update_check(silent=False),
+        )
+        help_menu.add_separator()
+        help_menu.add_command(
             label="About PulseTail",
             command=lambda: AboutDialog(self.root, self.palette),
         )
@@ -276,6 +293,30 @@ class MainWindow:
             font=("Segoe UI", 9),
         )
         self.info_bar.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        # Optional update notification banner (shown only when an update is available)
+        self.update_banner = tk.Frame(self.root, bg="#EFF6FF", padx=8, pady=4)
+        self.update_banner_label = tk.Label(
+            self.update_banner,
+            text="",
+            bg="#EFF6FF",
+            fg="#1E3A8A",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        )
+        self.update_banner_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(
+            self.update_banner,
+            text="Dismiss",
+            style="Tool.TButton",
+            command=self._dismiss_update_banner,
+        ).pack(side=tk.RIGHT, padx=(4, 0))
+        ttk.Button(
+            self.update_banner,
+            text="View Update...",
+            style="Tool.TButton",
+            command=self._open_update_dialog_from_banner,
+        ).pack(side=tk.RIGHT, padx=(4, 0))
 
         # Main workspace container (goes all the way to the bottom)
         self.workspace = ttk.Frame(self.root)
@@ -493,6 +534,72 @@ class MainWindow:
             self.open_dropped_files(pending)
         self._schedule_drop_poll()
 
+    # ------------------------------------------------------------------
+    # Update Checker & Notifier
+    # ------------------------------------------------------------------
+    def _start_update_check(self, silent: bool = False) -> None:
+        if self._update_check_in_progress:
+            return
+        self._update_check_in_progress = True
+
+        def _worker() -> None:
+            try:
+                info = check_for_updates()
+                self._update_queue.append((silent, info, None))
+            except Exception as exc:
+                self._update_queue.append((silent, None, str(exc)))
+
+        threading.Thread(target=_worker, daemon=True).start()
+        if self._update_poll_job is None:
+            self._update_poll_job = self.root.after(150, self._poll_update_queue)
+
+    def _poll_update_queue(self) -> None:
+        self._update_poll_job = None
+        if not self._update_queue:
+            if self._update_check_in_progress:
+                self._update_poll_job = self.root.after(150, self._poll_update_queue)
+            return
+
+        self._update_check_in_progress = False
+        while self._update_queue:
+            silent, info, err = self._update_queue.popleft()
+            self._handle_update_result(silent, info, err)
+
+    def _handle_update_result(
+        self, silent: bool, info: Optional[UpdateInfo], err: Optional[str]
+    ) -> None:
+        if err:
+            if not silent:
+                messagebox.showwarning("Check for Updates", err, parent=self.root)
+            return
+        if info is None:
+            return
+        if info.update_available:
+            self._latest_update_info = info
+            if silent:
+                self._show_update_banner(info)
+            else:
+                UpdateDialog(self.root, info, self.palette)
+        elif not silent:
+            messagebox.showinfo(
+                "Check for Updates",
+                f"You are running the latest version (v{info.current_version}).",
+                parent=self.root,
+            )
+
+    def _show_update_banner(self, info: UpdateInfo) -> None:
+        self.update_banner_label.configure(
+            text=f"New version available: v{info.latest_version} (installed: v{info.current_version})"
+        )
+        self.update_banner.pack(side=tk.TOP, fill=tk.X, before=self.workspace)
+
+    def _dismiss_update_banner(self) -> None:
+        self.update_banner.pack_forget()
+
+    def _open_update_dialog_from_banner(self) -> None:
+        if self._latest_update_info is not None:
+            UpdateDialog(self.root, self._latest_update_info, self.palette)
+
     def _poll_tabs(self) -> None:
         needs_tab_refresh = False
         for idx, tab in enumerate(self.tabs):
@@ -703,6 +810,10 @@ class MainWindow:
             self.root.after_cancel(self._poll_job)
         if self._drop_job is not None:
             self.root.after_cancel(self._drop_job)
+        if self._startup_update_job is not None:
+            self.root.after_cancel(self._startup_update_job)
+        if self._update_poll_job is not None:
+            self.root.after_cancel(self._update_poll_job)
         self._drop_handler.detach()
         self._capture_session_state()
         try:
