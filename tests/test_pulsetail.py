@@ -26,7 +26,8 @@ from pulsetail.search import SearchQuery, compile_search_matcher
 from pulsetail.tailer import LogFileReader
 from pulsetail.ui.dialogs import HighlightingDialog
 from pulsetail.ui.main_window import MainWindow
-from pulsetail.ui.theme import DARK_THEME
+from pulsetail.ui.search_bar import SearchBar
+from pulsetail.ui.theme import DARK_THEME, LIGHT_THEME
 from pulsetail.updater import UpdateInfo, is_newer_version, parse_release_payload, parse_version
 
 
@@ -474,6 +475,165 @@ class TestSearchMatcher(unittest.TestCase):
         self.assertIsNotNone(m_bad.error)
         self.assertEqual(m_bad.find_spans("anything"), [])
         self.assertFalse(m_bad.matches_line("anything"))
+
+
+class TestSearchBar(unittest.TestCase):
+    def _create_bar(self) -> tuple[tk.Tk, SearchBar, list[SearchQuery], list[str]]:
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        queries: list[SearchQuery] = []
+        events: list[str] = []
+        bar = SearchBar(
+            root,
+            on_query_change=lambda q: queries.append(q),
+            on_next=lambda: events.append("next"),
+            on_prev=lambda: events.append("prev"),
+            on_close=lambda: events.append("close"),
+            palette=DARK_THEME,
+        )
+        bar.pack(fill=tk.X)
+        root.update_idletasks()
+        return root, bar, queries, events
+
+    def test_controls_and_get_query(self) -> None:
+        _, bar, _, _ = self._create_bar()
+        self.assertEqual(bar.get_query(), SearchQuery())
+
+        texts = [
+            w.cget("text")
+            for w in bar.winfo_children()
+            if hasattr(w, "cget") and "text" in w.keys()
+        ]
+        for expected in ("Find:", "Prev", "Next", "Aa", ".*", "Filter", "×"):
+            self.assertIn(expected, texts)
+
+        bar.query_var.set("timeout")
+        bar.case_var.set(True)
+        bar.regex_var.set(True)
+        bar.filter_var.set(True)
+        self.assertEqual(
+            bar.get_query(),
+            SearchQuery(text="timeout", case_sensitive=True, use_regex=True, filter_mode=True),
+        )
+
+    def test_debounce_and_key_bindings(self) -> None:
+        root, bar, queries, events = self._create_bar()
+        # Map off-screen so Windows Tk delivers synthetic key events to entry
+        root.geometry("600x40+-2000+-2000")
+        root.deiconify()
+        root.update()
+        bar.entry.focus_force()
+
+        # Rapid edits coalesce into a single debounced callback after ~120ms
+        bar.query_var.set("e")
+        bar.query_var.set("err")
+        self.assertEqual(queries, [])
+
+        root.after(180, root.quit)
+        root.mainloop()
+        self.assertEqual(len(queries), 1)
+        self.assertEqual(queries[0].text, "err")
+
+        # Return when dirty flushes immediately then calls on_next; no extra debounced call
+        queries.clear()
+        bar.query_var.set("error")
+        self.assertEqual(queries, [])
+        bar.entry.event_generate("<Return>")
+        root.update()
+        self.assertEqual(queries, [SearchQuery(text="error")])
+        self.assertEqual(events, ["next"])
+
+        root.after(160, root.quit)
+        root.mainloop()
+        self.assertEqual(len(queries), 1)
+
+        # Return when clean calls on_next without emitting duplicate query change
+        bar.entry.event_generate("<Return>")
+        root.update()
+        self.assertEqual(len(queries), 1)
+        self.assertEqual(events, ["next", "next"])
+
+        # Shift-Return when dirty flushes then calls on_prev
+        queries.clear()
+        events.clear()
+        bar.query_var.set("warn")
+        bar.entry.event_generate("<Shift-Return>")
+        root.update()
+        self.assertEqual(queries, [SearchQuery(text="warn")])
+        self.assertEqual(events, ["prev"])
+
+        # Escape calls on_close
+        bar.entry.event_generate("<Escape>")
+        root.update()
+        self.assertEqual(events, ["prev", "close"])
+
+    def test_toggles_cancel_debounce_and_emit_immediately(self) -> None:
+        root, bar, queries, _ = self._create_bar()
+        bar.query_var.set("abc")
+        self.assertEqual(queries, [])
+
+        # Find checkbuttons by text and invoke them
+        buttons = {
+            w.cget("text"): w
+            for w in bar.winfo_children()
+            if hasattr(w, "cget") and "text" in w.keys()
+        }
+        buttons["Aa"].invoke()
+        self.assertEqual(len(queries), 1)
+        self.assertEqual(queries[0], SearchQuery(text="abc", case_sensitive=True))
+
+        # Pending debounce must have been cancelled
+        root.after(160, root.quit)
+        root.mainloop()
+        self.assertEqual(len(queries), 1)
+
+        buttons[".*"].invoke()
+        buttons["Filter"].invoke()
+        self.assertEqual(len(queries), 3)
+        self.assertEqual(
+            queries[-1],
+            SearchQuery(text="abc", case_sensitive=True, use_regex=True, filter_mode=True),
+        )
+
+    def test_focus_status_palette_and_reset_filter(self) -> None:
+        root, bar, queries, _ = self._create_bar()
+        bar.query_var.set("hello")
+        # Flush initial trace debounce
+        root.after(160, root.quit)
+        root.mainloop()
+        queries.clear()
+
+        bar.focus_entry(enable_filter=True)
+        self.assertTrue(bar.filter_var.get())
+        self.assertEqual(queries, [SearchQuery(text="hello", filter_mode=True)])
+        self.assertEqual(bar.entry.selection_get(), "hello")
+
+        # Calling again with same filter state does not emit duplicate change
+        bar.focus_entry(enable_filter=True)
+        bar.focus_entry(enable_filter=None)
+        self.assertEqual(len(queries), 1)
+
+        # reset_filter sets filter_var to False cleanly without emitting callback
+        bar.reset_filter()
+        self.assertFalse(bar.filter_var.get())
+        self.assertEqual(len(queries), 1)
+
+        # Status and palette updates
+        bar.set_status("2 of 5", is_error=False)
+        self.assertEqual(bar.status_label.cget("text"), "2 of 5")
+        self.assertEqual(bar.status_label.cget("fg"), DARK_THEME.fg_muted)
+
+        bar.set_status("Invalid regex", is_error=True)
+        self.assertEqual(bar.status_label.cget("text"), "Invalid regex")
+        self.assertEqual(bar.status_label.cget("fg"), DARK_THEME.status_error)
+
+        bar.apply_palette(LIGHT_THEME)
+        self.assertEqual(bar.status_label.cget("bg"), LIGHT_THEME.bg_surface)
+        self.assertEqual(bar.status_label.cget("fg"), LIGHT_THEME.status_error)
+
+        bar.set_status("1 match", is_error=False)
+        self.assertEqual(bar.status_label.cget("fg"), LIGHT_THEME.fg_muted)
 
 
 if __name__ == "__main__":
