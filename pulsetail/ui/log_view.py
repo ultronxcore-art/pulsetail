@@ -14,6 +14,7 @@ from ..search import SearchMatcher, SearchQuery, compile_search_matcher
 from ..tailer import LogFileReader
 from .search_bar import SearchBar
 from .theme import ThemePalette
+from .win_clipboard import copy_file_to_clipboard
 
 
 class LogViewerTab(ttk.Frame):
@@ -27,6 +28,7 @@ class LogViewerTab(ttk.Frame):
         highlighter: HighlightEngine,
         palette: ThemePalette,
         on_state_change: Optional[Callable[[], None]] = None,
+        on_copy: Optional[Callable[[str], None]] = None,
     ) -> None:
         super().__init__(parent)
         self.file_path = os.path.abspath(file_path)
@@ -34,6 +36,7 @@ class LogViewerTab(ttk.Frame):
         self.highlighter = highlighter
         self.palette = palette
         self.on_state_change = on_state_change
+        self.on_copy = on_copy
 
         self.encoding = "utf-8"
         self.reader = LogFileReader(self.file_path, encoding=self.encoding)
@@ -46,12 +49,14 @@ class LogViewerTab(ttk.Frame):
         self._programmatic_scroll = False
 
         self._raw_lines: List[str] = []
+        self._base_line_number: int = 1
         self._trailing_incomplete: bool = False
         self._search_open: bool = False
         self._search_query: SearchQuery = SearchQuery()
         self._search_matcher: SearchMatcher = compile_search_matcher(self._search_query)
         self._matches: List[Tuple[str, str]] = []
         self._current_match_idx: int = -1
+        self._context_menu: Optional[tk.Menu] = None
 
         self._build_ui()
         self.apply_preferences(prefs, palette)
@@ -107,7 +112,12 @@ class LogViewerTab(ttk.Frame):
 
         # Make text widget read-only while preserving copy & navigation shortcuts.
         self.text.bind("<Key>", self._on_key_press)
+        self.text.bind("<Control-a>", self._on_ctrl_a)
+        self.text.bind("<Control-A>", self._on_ctrl_a)
+        self.text.bind("<Control-c>", self._on_ctrl_c)
+        self.text.bind("<Control-C>", self._on_ctrl_c)
         self.text.bind("<<Selection>>", self._on_selection_change)
+        self.text.bind("<Button-3>", self._show_context_menu)
         self.text.bind("<MouseWheel>", self._on_user_scroll)
         self.text.bind("<Button-4>", self._on_user_scroll)
         self.text.bind("<Button-5>", self._on_user_scroll)
@@ -135,6 +145,14 @@ class LogViewerTab(ttk.Frame):
             if self.prefs.follow_tail_deactivate == FollowDeactivateMode.ON_SCROLL_OR_SELECT:
                 self._deactivate_follow_tail()
             return None
+        return "break"
+
+    def _on_ctrl_a(self, _event: tk.Event) -> str:
+        self.select_all()
+        return "break"
+
+    def _on_ctrl_c(self, _event: tk.Event) -> str:
+        self.copy_selection()
         return "break"
 
     def _on_vscroll(self, *args: object) -> None:
@@ -180,10 +198,16 @@ class LogViewerTab(ttk.Frame):
             fg=palette.fg_primary,
             insertbackground=palette.accent,
             selectbackground=palette.selection_bg,
+            selectforeground=palette.selection_fg,
             spacing1=max(0, prefs.line_spacing // 2),
             spacing3=max(0, prefs.line_spacing - prefs.line_spacing // 2),
             tabs=(tab_px,),
             wrap=wrap_mode,
+        )
+        self.text.tag_configure(
+            tk.SEL,
+            background=palette.selection_bg,
+            foreground=palette.selection_fg,
         )
         self.gutter.configure(
             font=text_font,
@@ -202,6 +226,7 @@ class LogViewerTab(ttk.Frame):
         self._configure_search_tags()
         self.search_bar.apply_palette(palette)
         self.rehighlight_all()
+        self._enforce_max_lines()
 
     def _configure_highlight_tags(self) -> None:
         for tag in list(self.text.tag_names()):
@@ -261,6 +286,7 @@ class LogViewerTab(ttk.Frame):
 
         if result.reset_required:
             self._update_raw_lines(result.appended_text, reset=True)
+            self._trim_raw_lines_only()
             self._rebuild_view_from_raw()
             if self._search_matcher.is_active:
                 self._refresh_search_highlights()
@@ -287,13 +313,16 @@ class LogViewerTab(ttk.Frame):
                     and self._search_matcher.matches_line(self._raw_lines[prev_raw_count - 1])
                 )
                 if prev_incomplete and (prev_last_matched or now_last_matched):
+                    self._trim_raw_lines_only()
                     self._rebuild_view_from_raw()
                 else:
                     self._append_filtered_lines(prev_raw_count)
+                    self._enforce_max_lines()
                 self._refresh_search_highlights(preserve_current=True)
                 self._update_search_status()
             else:
                 self._append_text(result.appended_text)
+                self._enforce_max_lines()
                 if self._search_matcher.is_active:
                     self._refresh_search_highlights(preserve_current=True)
                     self._update_search_status()
@@ -307,6 +336,7 @@ class LogViewerTab(ttk.Frame):
     def _update_raw_lines(self, chunk: str, reset: bool) -> None:
         if reset:
             self._raw_lines.clear()
+            self._base_line_number = 1
             self._trailing_incomplete = False
         if not chunk:
             return
@@ -321,6 +351,48 @@ class LogViewerTab(ttk.Frame):
             self._raw_lines.extend(body)
         self._trailing_incomplete = not ends_with_nl
 
+    def _trim_raw_lines_only(self) -> int:
+        limit = self.prefs.max_lines
+        if limit <= 0 or len(self._raw_lines) <= limit:
+            return 0
+        dropped = len(self._raw_lines) - limit
+        del self._raw_lines[:dropped]
+        self._base_line_number += dropped
+        return dropped
+
+    def _enforce_max_lines(self) -> None:
+        dropped = self._trim_raw_lines_only()
+        if dropped == 0:
+            return
+
+        if self.is_filtered:
+            min_line = self._base_line_number
+            trim_count = 0
+            gutter_lines = self.gutter.get("1.0", "end-1c").splitlines()
+            for raw_num in gutter_lines:
+                try:
+                    if int(raw_num) < min_line:
+                        trim_count += 1
+                    else:
+                        break
+                except ValueError:
+                    break
+        else:
+            trim_count = max(0, self.line_count - len(self._raw_lines))
+
+        if trim_count <= 0:
+            return
+        if trim_count >= self.line_count:
+            self._clear_text_and_gutter()
+            return
+
+        cutoff = f"{trim_count + 1}.0"
+        self.text.delete("1.0", cutoff)
+        self.gutter.configure(state=tk.NORMAL)
+        self.gutter.delete("1.0", cutoff)
+        self.gutter.configure(state=tk.DISABLED)
+        self.line_count -= trim_count
+
     def _clear_text_and_gutter(self) -> None:
         self.text.delete("1.0", tk.END)
         self.gutter.configure(state=tk.NORMAL)
@@ -333,7 +405,7 @@ class LogViewerTab(ttk.Frame):
         if self.is_filtered:
             matched: List[Tuple[int, str]] = [
                 (idx, line)
-                for idx, line in enumerate(self._raw_lines, start=1)
+                for idx, line in enumerate(self._raw_lines, start=self._base_line_number)
                 if self._search_matcher.matches_line(line)
             ]
             if matched:
@@ -345,7 +417,10 @@ class LogViewerTab(ttk.Frame):
 
     def _append_filtered_lines(self, start_raw_idx: int) -> None:
         matched: List[Tuple[int, str]] = []
-        for idx, line in enumerate(self._raw_lines[start_raw_idx:], start=start_raw_idx + 1):
+        for idx, line in enumerate(
+            self._raw_lines[start_raw_idx:],
+            start=self._base_line_number + start_raw_idx,
+        ):
             if self._search_matcher.matches_line(line):
                 matched.append((idx, line))
         if matched:
@@ -390,14 +465,15 @@ class LogViewerTab(ttk.Frame):
             new_lines_added = max(0, chunk.count("\n") - (1 if chunk.endswith("\n") else 0))
 
         if new_lines_added > 0:
-            start_num = self.line_count + 1
+            start_num = self._base_line_number + self.line_count
             nums = "\n".join(str(n) for n in range(start_num, start_num + new_lines_added))
             prefix = "\n" if self.line_count > 0 else ""
             self.gutter.configure(state=tk.NORMAL)
             self.gutter.insert("end-1c", prefix + nums)
             self.gutter.configure(state=tk.DISABLED)
             self.line_count += new_lines_added
-            width = max(5, len(str(self.line_count)) + 2)
+            max_line_num = self._base_line_number + self.line_count - 1
+            width = max(5, len(str(max_line_num)) + 2)
             self.gutter.configure(width=width)
 
         # Highlight newly inserted lines.
@@ -456,6 +532,7 @@ class LogViewerTab(ttk.Frame):
         """Clear displayed lines and search state without touching disk or reader offset."""
         self._clear_text_and_gutter()
         self._raw_lines.clear()
+        self._base_line_number = 1
         self._trailing_incomplete = False
         self._clear_search_tags()
         self._update_search_status()
@@ -474,8 +551,96 @@ class LogViewerTab(ttk.Frame):
             selected = self.text.get(tk.SEL_FIRST, tk.SEL_LAST)
         except tk.TclError:
             return
+        if not selected:
+            return
         self.clipboard_clear()
         self.clipboard_append(selected)
+        if self.on_copy:
+            copied_lines = selected.count("\n") + (0 if selected.endswith("\n") else 1)
+            unit = "line" if copied_lines == 1 else "lines"
+            self.on_copy(f"Copied {copied_lines} {unit} to clipboard")
+
+    def copy_file_path(self) -> None:
+        """Copy the full path of the monitored file to the clipboard."""
+        self.clipboard_clear()
+        self.clipboard_append(self.file_path)
+        if self.on_copy:
+            self.on_copy("Copied full path to clipboard")
+
+    def copy_file(self) -> bool:
+        """Copy the monitored file itself to the clipboard (CF_HDROP on Windows)."""
+        try:
+            hwnd = int(self.winfo_toplevel().winfo_id())
+        except tk.TclError:
+            hwnd = 0
+        ok = copy_file_to_clipboard(self.file_path, hwnd=hwnd)
+        if ok and self.on_copy:
+            self.on_copy(f"Copied file {os.path.basename(self.file_path)} to clipboard")
+        return ok
+
+    def select_all(self) -> None:
+        """Select all visible log lines in the viewer."""
+        if self.text.compare("1.0", "==", "end-1c"):
+            return
+        self.text.tag_remove(tk.SEL, "1.0", tk.END)
+        self.text.tag_add(tk.SEL, "1.0", "end-1c")
+        self.text.tag_raise(tk.SEL)
+        self.text.focus_set()
+        if self.prefs.follow_tail_deactivate in (
+            FollowDeactivateMode.ON_SELECT,
+            FollowDeactivateMode.ON_SCROLL_OR_SELECT,
+        ):
+            self._deactivate_follow_tail()
+
+    def _has_selection(self) -> bool:
+        ranges = self.text.tag_ranges(tk.SEL)
+        return len(ranges) >= 2 and self.text.compare(ranges[0], "<", ranges[1])
+
+    def _show_context_menu(self, event: tk.Event) -> str:
+        has_selection = self._has_selection()
+        has_text = self.text.compare("1.0", "!=", "end-1c")
+        file_exists = os.path.isfile(self.file_path)
+
+        if self._context_menu is not None:
+            try:
+                self._context_menu.destroy()
+            except tk.TclError:
+                pass
+
+        menu = tk.Menu(self.text, tearoff=0)
+        self._context_menu = menu
+        menu.add_command(
+            label="Copy",
+            accelerator="Ctrl+C",
+            command=self.copy_selection,
+            state=tk.NORMAL if has_selection else tk.DISABLED,
+        )
+        menu.add_command(
+            label="Select All",
+            accelerator="Ctrl+A",
+            command=self.select_all,
+            state=tk.NORMAL if has_text else tk.DISABLED,
+        )
+        menu.add_separator()
+        menu.add_command(label="Copy Full Path", command=self.copy_file_path)
+        menu.add_command(
+            label="Copy File",
+            command=self.copy_file,
+            state=tk.NORMAL if file_exists else tk.DISABLED,
+        )
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+        return "break"
+
+    def _on_ctrl_a(self, _event: tk.Event) -> str:
+        self.select_all()
+        return "break"
+
+    def _on_ctrl_c(self, _event: tk.Event) -> str:
+        self.copy_selection()
+        return "break"
 
     def open_search_bar(self, filter_mode: Optional[bool] = None) -> None:
         """Show the inline search/filter bar and focus its entry."""

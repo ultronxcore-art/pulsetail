@@ -65,6 +65,7 @@ class AppPreferences:
     line_spacing: int = 0
     wrap_column: int = 0  # 0 = no wrap
     tab_width: int = 4
+    max_lines: int = 50000
     show_line_markers: bool = True
     update_interval_ms: int = 250
     always_on_top: bool = False

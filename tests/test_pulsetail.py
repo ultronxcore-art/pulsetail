@@ -29,6 +29,7 @@ from pulsetail.ui.log_view import LogViewerTab
 from pulsetail.ui.main_window import MainWindow
 from pulsetail.ui.search_bar import SearchBar
 from pulsetail.ui.theme import DARK_THEME, LIGHT_THEME
+from pulsetail.ui.win_clipboard import DROPFILES, build_dropfiles_payload, copy_file_to_clipboard
 from pulsetail.updater import UpdateInfo, is_newer_version, parse_release_payload, parse_version
 
 
@@ -152,6 +153,7 @@ class TestPreferencesAndCli(unittest.TestCase):
             prefs = AppPreferences(
                 font_family="Courier New",
                 font_size=12,
+                max_lines=12000,
                 update_interval_ms=500,
                 follow_tail_deactivate=FollowDeactivateMode.ON_SELECT,
                 tab_show_threshold=TabShowThreshold.AT_LEAST_TWO,
@@ -163,6 +165,7 @@ class TestPreferencesAndCli(unittest.TestCase):
 
             self.assertEqual(loaded.font_family, "Courier New")
             self.assertEqual(loaded.font_size, 12)
+            self.assertEqual(loaded.max_lines, 12000)
             self.assertEqual(loaded.update_interval_ms, 500)
             self.assertEqual(loaded.follow_tail_deactivate, FollowDeactivateMode.ON_SELECT)
             self.assertEqual(loaded.tab_show_threshold, TabShowThreshold.AT_LEAST_TWO)
@@ -495,12 +498,17 @@ class TestMainWindowSmoke(unittest.TestCase):
                     "Reload",
                     "Clear View",
                     "Copy Full Path",
+                    "Copy File",
                     "Open Containing Folder",
                     "Close",
                     "Close Others",
                     "Close All",
                 ],
             )
+            with mock.patch("pulsetail.ui.log_view.copy_file_to_clipboard", return_value=True) as copy_file_mock:
+                app._copy_tab_file(0)
+                copy_file_mock.assert_called_once()
+                self.assertEqual(copy_file_mock.call_args.args[0], tab0.file_path)
 
             # Open Containing Folder
             with mock.patch("pulsetail.ui.main_window.subprocess.Popen") as popen_mock:
@@ -526,6 +534,36 @@ class TestMainWindowSmoke(unittest.TestCase):
             self.assertEqual(app2.tabs[1].encoding, "ansi")
             self.assertIn("café", app2.tabs[1].text.get("1.0", tk.END))
             app2._on_close_app()
+
+    def test_startup_update_check_only_when_frozen_and_copy_feedback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "prefs.json")
+            log_path = os.path.join(tmp, "app.log")
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write("line one\nline two\n")
+            PreferencesManager.save_to_file(AppPreferences(check_updates_on_startup=True), cfg_path)
+
+            # Unfrozen (running from source): no startup update check scheduled
+            root = tk.Tk()
+            root.withdraw()
+            app = MainWindow(root, parse_args(["--config", cfg_path, log_path]))
+            self.assertIsNone(app._startup_update_job)
+
+            # Copy feedback updates info_bar and restores back
+            app.tabs[0].text.tag_add(tk.SEL, "1.0", "2.0")
+            app._copy_active()
+            self.assertEqual(app.info_bar.cget("text"), "Copied 1 line to clipboard")
+            app._restore_info_bar()
+            self.assertIn("app.log", app.info_bar.cget("text"))
+            app._on_close_app()
+
+            # Frozen build: startup update check IS scheduled
+            root_frozen = tk.Tk()
+            root_frozen.withdraw()
+            with mock.patch.object(sys, "frozen", True, create=True):
+                app_frozen = MainWindow(root_frozen, parse_args(["--config", cfg_path]))
+                self.assertIsNotNone(app_frozen._startup_update_job)
+                app_frozen._on_close_app()
 
 
 class TestUpdater(unittest.TestCase):
@@ -1143,6 +1181,203 @@ class TestLogViewerSearchAndFilter(unittest.TestCase):
             mock.Mock(state=0x0, keysym="1"),
         ):
             self.assertEqual(tab._on_key_press(blocked), "break")
+
+    def test_text_context_menu_copy_and_select_all(self) -> None:
+        prefs = AppPreferences(
+            follow_tail_auto_activate=True,
+            follow_tail_deactivate=FollowDeactivateMode.ON_SELECT,
+        )
+        root, tab, _ = self._create_tab("INFO one\nERROR two\nWARN three\n", prefs=prefs)
+        self.assertTrue(bool(tab.text.bind("<Button-3>")))
+
+        captured_menus: list[tk.Menu] = []
+        with mock.patch.object(
+            tk.Menu,
+            "tk_popup",
+            autospec=True,
+            side_effect=lambda menu_self, _x, _y: captured_menus.append(menu_self),
+        ):
+            # Empty view: Copy and Select All disabled; Copy Full Path and Copy File enabled
+            result = tab._show_context_menu(mock.Mock(x_root=10, y_root=20))
+            self.assertEqual(result, "break")
+            empty_menu = captured_menus[-1]
+            self.assertEqual(empty_menu.entrycget(0, "label"), "Copy")
+            self.assertEqual(empty_menu.entrycget(0, "state"), tk.DISABLED)
+            self.assertEqual(empty_menu.entrycget(1, "label"), "Select All")
+            self.assertEqual(empty_menu.entrycget(1, "state"), tk.DISABLED)
+            self.assertEqual(empty_menu.type(2), "separator")
+            self.assertEqual(empty_menu.entrycget(3, "label"), "Copy Full Path")
+            self.assertEqual(empty_menu.entrycget(3, "state"), tk.NORMAL)
+            self.assertEqual(empty_menu.entrycget(4, "label"), "Copy File")
+            self.assertEqual(empty_menu.entrycget(4, "state"), tk.NORMAL)
+
+            # Copy Full Path via text context menu
+            empty_menu.invoke(3)
+            self.assertEqual(root.clipboard_get(), tab.file_path)
+
+            # Copy File via text context menu
+            with mock.patch("pulsetail.ui.log_view.copy_file_to_clipboard", return_value=True) as copy_file_mock:
+                empty_menu.invoke(4)
+                copy_file_mock.assert_called_once()
+                self.assertEqual(copy_file_mock.call_args.args[0], tab.file_path)
+
+            # With content and no selection: Copy disabled, Select All enabled
+            tab.poll_and_update()
+            tab._show_context_menu(mock.Mock(x_root=10, y_root=20))
+            no_sel_menu = captured_menus[-1]
+            self.assertEqual(no_sel_menu.entrycget(0, "state"), tk.DISABLED)
+            self.assertEqual(no_sel_menu.entrycget(1, "state"), tk.NORMAL)
+
+            # With selected lines: selection preserved and Copy copies exact text
+            tab.text.tag_add(tk.SEL, "1.0", "3.0")
+            tab._show_context_menu(mock.Mock(x_root=15, y_root=25))
+            sel_menu = captured_menus[-1]
+            self.assertEqual(sel_menu.entrycget(0, "state"), tk.NORMAL)
+            self.assertEqual(
+                [str(r) for r in tab.text.tag_ranges(tk.SEL)],
+                ["1.0", "3.0"],
+            )
+            sel_menu.invoke(0)
+            self.assertEqual(root.clipboard_get(), "INFO one\nERROR two\n")
+
+            # Select All via context menu selects all lines and disables follow_tail
+            tab.text.tag_remove(tk.SEL, "1.0", tk.END)
+            tab.set_follow_tail(True)
+            tab._show_context_menu(mock.Mock(x_root=20, y_root=30))
+            captured_menus[-1].invoke(1)
+            self.assertFalse(tab.follow_tail)
+            self.assertEqual(
+                tab.text.get(tk.SEL_FIRST, tk.SEL_LAST),
+                "INFO one\nERROR two\nWARN three\n",
+            )
+
+            tab._show_context_menu(mock.Mock(x_root=20, y_root=30))
+            captured_menus[-1].invoke(0)
+            self.assertEqual(root.clipboard_get(), "INFO one\nERROR two\nWARN three\n")
+
+    def test_win_clipboard_dropfiles_payload_and_missing_file(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        sample_path = os.path.join(tmp.name, "example.log")
+        with open(sample_path, "w", encoding="utf-8") as f:
+            f.write("hello\n")
+
+        payload = build_dropfiles_payload([sample_path])
+        header_size = ctypes.sizeof(DROPFILES)
+        p_files, pt_x, pt_y, f_nc, f_wide = struct.unpack("<IIiii", payload[:header_size])
+        self.assertEqual(p_files, header_size)
+        self.assertEqual((pt_x, pt_y, f_nc, f_wide), (0, 0, 0, 1))
+        expected_tail = (os.path.normpath(os.path.abspath(sample_path)) + "\0\0").encode("utf-16-le")
+        self.assertEqual(payload[header_size:], expected_tail)
+
+        missing_path = os.path.join(tmp.name, "missing.log")
+        self.assertFalse(copy_file_to_clipboard(missing_path))
+
+        fake_kernel32 = mock.Mock()
+        fake_kernel32.GlobalAlloc.return_value = 0x1000
+        fake_kernel32.GlobalLock.return_value = 0x2000
+        fake_user32 = mock.Mock()
+        fake_user32.OpenClipboard.return_value = 1
+        fake_user32.EmptyClipboard.return_value = 1
+        fake_user32.SetClipboardData.return_value = 0x1000
+        fake_windll = mock.Mock(kernel32=fake_kernel32, user32=fake_user32)
+
+        with (
+            mock.patch("pulsetail.ui.win_clipboard.sys.platform", "win32"),
+            mock.patch.object(ctypes, "windll", fake_windll),
+            mock.patch.object(ctypes, "memmove") as memmove_mock,
+        ):
+            self.assertTrue(copy_file_to_clipboard(sample_path, hwnd=42))
+            fake_kernel32.GlobalAlloc.assert_called_once_with(0x0042, len(payload))
+            fake_kernel32.GlobalLock.assert_called_once_with(0x1000)
+            memmove_mock.assert_called_once_with(0x2000, payload, len(payload))
+            fake_kernel32.GlobalUnlock.assert_called_once_with(0x1000)
+            fake_user32.OpenClipboard.assert_called_once_with(42)
+            fake_user32.EmptyClipboard.assert_called_once()
+            fake_user32.SetClipboardData.assert_called_once_with(15, 0x1000)
+            fake_kernel32.GlobalFree.assert_not_called()
+            fake_user32.CloseClipboard.assert_called_once()
+
+            # On SetClipboardData failure, allocated handle must be freed
+            fake_kernel32.reset_mock()
+            fake_user32.reset_mock()
+            fake_user32.SetClipboardData.return_value = 0
+            self.assertFalse(copy_file_to_clipboard(sample_path, hwnd=42))
+            fake_kernel32.GlobalFree.assert_called_once_with(0x1000)
+            fake_user32.CloseClipboard.assert_called_once()
+
+    def test_selection_foreground_ctrl_a_and_copy_feedback(self) -> None:
+        rules = [HighlightRule(pattern="ERROR", fg_color="#FF0000", bg_color="#330000")]
+        _, tab, _ = self._create_tab("ERROR one\nINFO two\n", rules=rules)
+        copied_messages: list[str] = []
+        tab.on_copy = copied_messages.append
+        tab.poll_and_update()
+
+        self.assertEqual(tab.text.cget("selectforeground"), DARK_THEME.selection_fg)
+        self.assertEqual(tab.text.tag_cget(tk.SEL, "foreground"), DARK_THEME.selection_fg)
+        self.assertEqual(tab.text.tag_cget(tk.SEL, "background"), DARK_THEME.selection_bg)
+        self.assertTrue(bool(tab.text.bind("<Control-a>")))
+        self.assertTrue(bool(tab.text.bind("<Control-c>")))
+
+        # Ctrl+A selects exact text without extra trailing newline and tk.SEL stays above hl_0
+        self.assertEqual(tab._on_ctrl_a(mock.Mock()), "break")
+        self.assertEqual(tab.text.get(tk.SEL_FIRST, tk.SEL_LAST), "ERROR one\nINFO two\n")
+        tab.rehighlight_all()
+        names = list(tab.text.tag_names())
+        self.assertLess(names.index("hl_0"), names.index(tk.SEL))
+
+        self.assertEqual(tab._on_ctrl_c(mock.Mock()), "break")
+        tab.copy_file_path()
+        with mock.patch("pulsetail.ui.log_view.copy_file_to_clipboard", return_value=True):
+            self.assertTrue(tab.copy_file())
+
+        self.assertEqual(
+            copied_messages,
+            [
+                "Copied 2 lines to clipboard",
+                "Copied full path to clipboard",
+                "Copied file test.log to clipboard",
+            ],
+        )
+
+    def test_max_lines_trimming_unfiltered_and_filtered(self) -> None:
+        prefs = AppPreferences(max_lines=3)
+        _, tab, log_path = self._create_tab(
+            "L1\nERROR L2\nL3\nERROR L4\nL5\n",
+            prefs=prefs,
+        )
+        tab.poll_and_update()
+
+        self.assertEqual(tab.total_line_count, 3)
+        self.assertEqual(tab.visible_line_count, 3)
+        self.assertEqual(tab.text.get("1.0", "end-1c").splitlines(), ["L3", "ERROR L4", "L5"])
+        self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["3", "4", "5"])
+
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write("L6\nERROR L7\n")
+        tab.poll_and_update()
+        self.assertEqual(tab.total_line_count, 3)
+        self.assertEqual(tab.text.get("1.0", "end-1c").splitlines(), ["L5", "L6", "ERROR L7"])
+        self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["5", "6", "7"])
+
+        # Filtered mode retains original line numbers and trims dropped matches cleanly
+        tab.set_search_query(SearchQuery(text="ERROR", filter_mode=True))
+        self.assertEqual(tab.text.get("1.0", "end-1c").splitlines(), ["ERROR L7"])
+        self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["7"])
+
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write("L8\nL9\nL10\n")
+        tab.poll_and_update()
+        self.assertEqual(tab.total_line_count, 3)
+        self.assertEqual(tab.visible_line_count, 0)
+        self.assertEqual(tab.text.get("1.0", "end-1c"), "")
+
+        # Lowering max_lines via apply_preferences trims immediately
+        tab.set_search_query(SearchQuery())
+        tab.apply_preferences(AppPreferences(max_lines=2), DARK_THEME)
+        self.assertEqual(tab.total_line_count, 2)
+        self.assertEqual(tab.text.get("1.0", "end-1c").splitlines(), ["L9", "L10"])
+        self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["9", "10"])
 
 
 if __name__ == "__main__":

@@ -53,6 +53,7 @@ class MainWindow:
         self._update_queue: Deque[Tuple[bool, Optional[UpdateInfo], Optional[str]]] = deque()
         self._update_check_in_progress: bool = False
         self._latest_update_info: Optional[UpdateInfo] = None
+        self._status_flash_job: Optional[str] = None
 
         self.root.title("PulseTail")
         self._apply_window_icon()
@@ -79,7 +80,7 @@ class MainWindow:
         self._refresh_empty_state()
         self._schedule_poll()
         self._schedule_drop_poll()
-        if self.prefs.check_updates_on_startup:
+        if self.prefs.check_updates_on_startup and getattr(sys, "frozen", False):
             self._startup_update_job = self.root.after(
                 1500, lambda: self._start_update_check(silent=True)
             )
@@ -438,6 +439,7 @@ class MainWindow:
             self.highlighter,
             self.palette,
             on_state_change=self._sync_controls_from_active,
+            on_copy=self._show_transient_status,
         )
         resolved_encoding = (
             encoding
@@ -459,6 +461,7 @@ class MainWindow:
     def select_tab(self, index: int) -> None:
         if not (0 <= index < len(self.tabs)):
             return
+        self._cancel_status_flash()
         if 0 <= self.active_index < len(self.tabs):
             self.tabs[self.active_index].pack_forget()
         self.active_index = index
@@ -473,6 +476,7 @@ class MainWindow:
     def close_tab(self, index: int) -> None:
         if not (0 <= index < len(self.tabs)):
             return
+        self._cancel_status_flash()
         tab = self.tabs.pop(index)
         tab.destroy()
         if not self.tabs:
@@ -563,11 +567,17 @@ class MainWindow:
 
     def _show_tab_context_menu(self, event: tk.Event, index: int) -> None:
         self.select_tab(index)
+        file_exists = 0 <= index < len(self.tabs) and os.path.isfile(self.tabs[index].file_path)
         menu = tk.Menu(self.root, tearoff=0)
         menu.add_command(label="Reload", command=lambda: self._reload_tab(index))
         menu.add_command(label="Clear View", command=lambda: self._clear_tab_view(index))
         menu.add_separator()
         menu.add_command(label="Copy Full Path", command=lambda: self._copy_tab_path(index))
+        menu.add_command(
+            label="Copy File",
+            command=lambda: self._copy_tab_file(index),
+            state=tk.NORMAL if file_exists else tk.DISABLED,
+        )
         menu.add_command(
             label="Open Containing Folder",
             command=lambda: self._open_containing_folder(index),
@@ -604,8 +614,11 @@ class MainWindow:
 
     def _copy_tab_path(self, index: int) -> None:
         if 0 <= index < len(self.tabs):
-            self.root.clipboard_clear()
-            self.root.clipboard_append(self.tabs[index].file_path)
+            self.tabs[index].copy_file_path()
+
+    def _copy_tab_file(self, index: int) -> None:
+        if 0 <= index < len(self.tabs):
+            self.tabs[index].copy_file()
 
     def _open_containing_folder(self, index: int) -> None:
         if not (0 <= index < len(self.tabs)):
@@ -733,20 +746,42 @@ class MainWindow:
             return self.tabs[self.active_index]
         return None
 
+    def _cancel_status_flash(self) -> None:
+        if self._status_flash_job is not None:
+            self.root.after_cancel(self._status_flash_job)
+            self._status_flash_job = None
+
+    def _show_transient_status(self, message: str, duration_ms: int = 2000) -> None:
+        self._cancel_status_flash()
+        self.info_bar.configure(
+            text=message,
+            bg=self.palette.bg_info_bar,
+            fg=self.palette.fg_primary,
+        )
+        self._status_flash_job = self.root.after(duration_ms, self._restore_info_bar)
+
+    def _restore_info_bar(self) -> None:
+        self._cancel_status_flash()
+        self._sync_controls_from_active()
+
     def _sync_controls_from_active(self) -> None:
         tab = self._active_tab()
         if tab is None:
             self.follow_var.set(True)
             self.encoding_var.set("UTF-8")
-            self.info_bar.configure(
-                text="Select a log file to view...",
-                bg=self.palette.bg_info_bar,
-                fg=self.palette.fg_primary,
-            )
+            if self._status_flash_job is None:
+                self.info_bar.configure(
+                    text="Select a log file to view...",
+                    bg=self.palette.bg_info_bar,
+                    fg=self.palette.fg_primary,
+                )
             return
 
         self.follow_var.set(tab.follow_tail)
         self.encoding_var.set(tab.encoding.upper())
+
+        if self._status_flash_job is not None:
+            return
 
         if tab.status == FileStatus.ERROR:
             self.info_bar.configure(
@@ -946,6 +981,9 @@ class MainWindow:
             self.root.after_cancel(self._startup_update_job)
         if self._update_poll_job is not None:
             self.root.after_cancel(self._update_poll_job)
+        self._cancel_status_flash()
+        if self._status_flash_job is not None:
+            self.root.after_cancel(self._status_flash_job)
         self._drop_handler.detach()
         self._capture_session_state()
         try:

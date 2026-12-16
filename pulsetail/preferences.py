@@ -39,6 +39,7 @@ def _dict_to_prefs(data: Dict[str, Any]) -> AppPreferences:
         "line_spacing",
         "wrap_column",
         "tab_width",
+        "max_lines",
         "show_line_markers",
         "update_interval_ms",
         "always_on_top",
@@ -54,6 +55,11 @@ def _dict_to_prefs(data: Dict[str, Any]) -> AppPreferences:
     ):
         if key in data:
             setattr(prefs, key, data[key])
+
+    try:
+        prefs.max_lines = max(0, int(prefs.max_lines))
+    except (TypeError, ValueError):
+        prefs.max_lines = 50000
 
     # Migrate v1 configs (which defaulted to dark) to v2 classic light defaults.
     if int(data.get("config_version", 1)) < 2:

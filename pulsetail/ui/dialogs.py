@@ -292,6 +292,7 @@ class OptionsDialog(tk.Toplevel):
 
         self.update_interval_var = tk.IntVar(value=self.prefs.update_interval_ms)
         self.tab_width_var = tk.IntVar(value=self.prefs.tab_width)
+        self.max_lines_var = tk.IntVar(value=self.prefs.max_lines)
         self.wrap_lines_var = tk.BooleanVar(value=self.prefs.wrap_column > 0)
         self.show_markers_var = tk.BooleanVar(value=self.prefs.show_line_markers)
 
@@ -303,11 +304,15 @@ class OptionsDialog(tk.Toplevel):
         ttk.Spinbox(view_grp, from_=1, to=16, textvariable=self.tab_width_var, width=6).grid(
             row=0, column=3, sticky="w", padx=(6, 0)
         )
+        ttk.Label(view_grp, text="Max lines (0 = unlimited):").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Spinbox(
+            view_grp, from_=0, to=1000000, increment=5000, textvariable=self.max_lines_var, width=10
+        ).grid(row=1, column=1, sticky="w", padx=(6, 16), pady=(6, 0))
         ttk.Checkbutton(view_grp, text="Wrap long lines", variable=self.wrap_lines_var).grid(
-            row=1, column=0, columnspan=2, sticky="w", pady=(6, 0)
+            row=2, column=0, columnspan=2, sticky="w", pady=(6, 0)
         )
         ttk.Checkbutton(view_grp, text="Show line numbers", variable=self.show_markers_var).grid(
-            row=1, column=2, columnspan=2, sticky="w", pady=(6, 0)
+            row=2, column=2, columnspan=2, sticky="w", pady=(6, 0)
         )
 
         # Follow tail & tabs
@@ -393,6 +398,7 @@ class OptionsDialog(tk.Toplevel):
         self.line_spacing_var.set(defaults.line_spacing)
         self.update_interval_var.set(defaults.update_interval_ms)
         self.tab_width_var.set(defaults.tab_width)
+        self.max_lines_var.set(defaults.max_lines)
         self.wrap_lines_var.set(defaults.wrap_column > 0)
         self.show_markers_var.set(defaults.show_line_markers)
         self.auto_activate_var.set(defaults.follow_tail_auto_activate)
@@ -410,6 +416,7 @@ class OptionsDialog(tk.Toplevel):
         self.prefs.line_spacing = int(self.line_spacing_var.get())
         self.prefs.update_interval_ms = max(50, int(self.update_interval_var.get()))
         self.prefs.tab_width = max(1, int(self.tab_width_var.get()))
+        self.prefs.max_lines = max(0, int(self.max_lines_var.get()))
         self.prefs.wrap_column = 80 if self.wrap_lines_var.get() else 0
         self.prefs.show_line_markers = self.show_markers_var.get()
         self.prefs.follow_tail_auto_activate = self.auto_activate_var.get()
