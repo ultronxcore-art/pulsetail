@@ -29,7 +29,7 @@ from .dialogs import (
     UpdateStatusDialog,
 )
 from .log_view import LogViewerTab
-from .theme import ThemePalette, apply_ttk_theme, get_palette
+from .theme import ThemePalette, ThemedMenuPopup, apply_menu_theme, apply_ttk_theme, get_palette
 from .win_dnd import WindowsFileDropHandler
 
 
@@ -54,6 +54,14 @@ class MainWindow:
         self._update_check_in_progress: bool = False
         self._latest_update_info: Optional[UpdateInfo] = None
         self._status_flash_job: Optional[str] = None
+        self._active_popup_owner: Optional[tk.Widget] = None
+        self._tab_context_menu: Optional[tk.Menu] = None
+        self._menu_popup = ThemedMenuPopup(
+            self.root,
+            self.palette,
+            on_outside_click=self._handle_popup_outside_click,
+            on_close=self._clear_menu_button_highlight,
+        )
 
         self.root.title("PulseTail")
         self._apply_window_icon()
@@ -272,13 +280,114 @@ class MainWindow:
         self.menubar.add_cascade(label="Help", menu=help_menu)
 
         self._rebuild_recent_menu()
-        if not self.prefs.hide_main_menu:
+        self._build_custom_menubar(
+            [
+                ("File", file_menu),
+                ("Edit", edit_menu),
+                ("View", view_menu),
+                ("Preferences", pref_menu),
+                ("Help", help_menu),
+            ]
+        )
+        apply_menu_theme(self.menubar, self.palette)
+
+    def _build_custom_menubar(self, entries: List[Tuple[str, tk.Menu]]) -> None:
+        self.custom_menubar = tk.Frame(self.root, bg=self.palette.bg_root)
+        row = tk.Frame(self.custom_menubar, bg=self.palette.bg_root)
+        row.pack(side=tk.TOP, fill=tk.X)
+        self._custom_menubar_row = row
+        self._custom_menubar_sep = tk.Frame(self.custom_menubar, bg=self.palette.border, height=1)
+        self._custom_menubar_sep.pack(side=tk.BOTTOM, fill=tk.X)
+        self._menu_buttons: List[tk.Label] = []
+        for label, submenu in entries:
+            btn = tk.Label(
+                row,
+                text=label,
+                font=("Segoe UI", 9),
+                padx=8,
+                pady=3,
+                bd=0,
+                relief="flat",
+                cursor="arrow",
+            )
+            btn.pack(side=tk.LEFT)
+            btn.bind(
+                "<Button-1>",
+                lambda _e, w=btn, m=submenu: self._popup_custom_menu(w, m),
+            )
+            btn.bind(
+                "<Enter>",
+                lambda _e, w=btn: w.configure(bg=self.palette.bg_elevated),
+            )
+            btn.bind(
+                "<Leave>",
+                lambda _e, w=btn: w.configure(bg=self.palette.bg_root),
+            )
+            self._menu_buttons.append(btn)
+        self._style_custom_menubar()
+
+    @property
+    def _active_popup(self) -> Optional[tk.Toplevel]:
+        return self._menu_popup.active_popup
+
+    def _clear_menu_button_highlight(self) -> None:
+        if self._active_popup_owner is not None:
+            try:
+                self._active_popup_owner.configure(bg=self.palette.bg_root)
+            except tk.TclError:
+                pass
+            self._active_popup_owner = None
+
+    def _handle_popup_outside_click(self, x_root: int, y_root: int) -> bool:
+        for btn in self._menu_buttons:
+            if ThemedMenuPopup._point_in_widget(btn, x_root, y_root):
+                btn.event_generate("<Button-1>")
+                return True
+        return False
+
+    def _popup_custom_menu(self, widget: tk.Widget, menu: tk.Menu) -> str:
+        if self._menu_popup.is_open and self._active_popup_owner is widget:
+            self._menu_popup.close()
+            return "break"
+
+        self._menu_popup.close()
+        x = widget.winfo_rootx()
+        y = widget.winfo_rooty() + widget.winfo_height()
+        widget.configure(bg=self.palette.bg_elevated)
+        self._active_popup_owner = widget
+        self._menu_popup.show(menu, x, y)
+        return "break"
+
+    def _close_custom_popups(self) -> None:
+        self._menu_popup.close()
+
+    def _style_custom_menubar(self) -> None:
+        self.custom_menubar.configure(bg=self.palette.bg_root)
+        self._custom_menubar_row.configure(bg=self.palette.bg_root)
+        self._custom_menubar_sep.configure(bg=self.palette.border)
+        for btn in self._menu_buttons:
+            btn.configure(
+                bg=self.palette.bg_root,
+                fg=self.palette.fg_primary,
+            )
+
+    def _sync_menubar_visibility(self) -> None:
+        if self.prefs.hide_main_menu:
+            self.root.config(menu="")
+            self.custom_menubar.pack_forget()
+            return
+        if self.palette.name == "light":
+            self.custom_menubar.pack_forget()
             self.root.config(menu=self.menubar)
+        else:
+            self.root.config(menu="")
+            self.custom_menubar.pack(side=tk.TOP, fill=tk.X, before=self.toolbar)
 
     def _build_layout(self) -> None:
         # Single compact classic toolbar with inline status field
         self.toolbar = ttk.Frame(self.root, style="Surface.TFrame", padding=(3, 2))
         self.toolbar.pack(side=tk.TOP, fill=tk.X)
+        self._sync_menubar_visibility()
 
         ttk.Button(
             self.toolbar, text="Open", style="Tool.TButton", command=self._open_file_dialog
@@ -290,6 +399,7 @@ class MainWindow:
         self.follow_chk = ttk.Checkbutton(
             self.toolbar,
             text="Follow Tail",
+            style="Surface.TCheckbutton",
             variable=self.follow_var,
             command=self._toggle_follow_tail_from_check,
         )
@@ -317,19 +427,18 @@ class MainWindow:
             pady=2,
             bg=self.palette.bg_info_bar,
             fg=self.palette.fg_primary,
-            relief="sunken",
-            bd=1,
             font=("Segoe UI", 9),
         )
+        self._apply_info_bar_chrome()
         self.info_bar.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         # Optional update notification banner (shown only when an update is available)
-        self.update_banner = tk.Frame(self.root, bg="#EFF6FF", padx=8, pady=4)
+        self.update_banner = tk.Frame(self.root, bg=self.palette.banner_bg, padx=8, pady=4)
         self.update_banner_label = tk.Label(
             self.update_banner,
             text="",
-            bg="#EFF6FF",
-            fg="#1E3A8A",
+            bg=self.palette.banner_bg,
+            fg=self.palette.banner_fg,
             font=("Segoe UI", 9, "bold"),
             anchor="w",
         )
@@ -525,15 +634,20 @@ class MainWindow:
         for idx, tab in enumerate(self.tabs):
             is_active = idx == self.active_index
             bg = self.palette.bg_elevated if is_active else self.palette.bg_surface
+            tab_border = (
+                self.palette.accent
+                if is_active and self.palette.name != "light"
+                else self.palette.border
+            )
             pill = tk.Frame(
                 self.tab_strip,
                 bg=bg,
                 padx=6,
                 pady=2,
                 highlightthickness=1,
-                highlightbackground=self.palette.border,
+                highlightbackground=tab_border,
             )
-            pill.pack(side=tk.LEFT, padx=(2, 0), pady=(2, 0))
+            pill.pack(side=tk.LEFT, padx=(3, 0), pady=(3, 3))
 
             dot_color = self._status_color(tab.status)
             dot = tk.Label(pill, text="●", fg=dot_color, bg=bg, font=("Segoe UI", 8))
@@ -568,7 +682,13 @@ class MainWindow:
     def _show_tab_context_menu(self, event: tk.Event, index: int) -> None:
         self.select_tab(index)
         file_exists = 0 <= index < len(self.tabs) and os.path.isfile(self.tabs[index].file_path)
+        if self._tab_context_menu is not None:
+            try:
+                self._tab_context_menu.destroy()
+            except tk.TclError:
+                pass
         menu = tk.Menu(self.root, tearoff=0)
+        self._tab_context_menu = menu
         menu.add_command(label="Reload", command=lambda: self._reload_tab(index))
         menu.add_command(label="Clear View", command=lambda: self._clear_tab_view(index))
         menu.add_separator()
@@ -586,7 +706,11 @@ class MainWindow:
         menu.add_command(label="Close", command=lambda: self.close_tab(index))
         menu.add_command(label="Close Others", command=self.close_other_tabs)
         menu.add_command(label="Close All", command=self.close_all_tabs)
-        menu.tk_popup(event.x_root, event.y_root)
+        if self.palette.name == "light":
+            apply_menu_theme(menu, self.palette)
+            menu.tk_popup(event.x_root, event.y_root)
+        else:
+            self._menu_popup.show(menu, event.x_root, event.y_root)
 
     def _clear_active_view(self) -> None:
         self._clear_tab_view(self.active_index)
@@ -786,16 +910,21 @@ class MainWindow:
         if tab.status == FileStatus.ERROR:
             self.info_bar.configure(
                 text=f"{tab.file_path}  (ERROR: {tab.last_error})",
-                bg="#FEE2E2",
-                fg="#991B1B",
+                bg=self.palette.status_error_bg,
+                fg=self.palette.status_error_fg,
             )
         else:
             info_text = f"{tab.file_path}  —  {tab.line_count} lines, {tab.file_size:,} B"
             if tab.is_filtered:
                 info_text += f"  [Filtered: {tab.visible_line_count}/{tab.total_line_count}]"
+            normal_bg = (
+                self.palette.bg_editor
+                if self.palette.name != "light"
+                else self.palette.bg_elevated
+            )
             self.info_bar.configure(
                 text=info_text,
-                bg=self.palette.bg_elevated,
+                bg=normal_bg,
                 fg=self.palette.fg_primary,
             )
 
@@ -857,7 +986,7 @@ class MainWindow:
 
     def _toggle_menu_visibility(self) -> None:
         self.prefs.hide_main_menu = self.hide_menu_var.get()
-        self.root.config(menu="" if self.prefs.hide_main_menu else self.menubar)
+        self._sync_menubar_visibility()
 
     def _toggle_menu_shortcut(self) -> None:
         self.hide_menu_var.set(not self.hide_menu_var.get())
@@ -896,18 +1025,43 @@ class MainWindow:
     def _open_options_dialog(self) -> None:
         def on_apply(new_prefs: AppPreferences) -> None:
             self.prefs = new_prefs
-            self.palette = get_palette(new_prefs.theme)
-            apply_ttk_theme(self.root, self.palette)
-            self.empty_frame.configure(bg=self.palette.bg_empty)
             self.always_on_top_var.set(new_prefs.always_on_top)
             self.root.attributes("-topmost", new_prefs.always_on_top)
-            self._pack_tab_strip()
-            self._render_tab_strip()
-            for tab in self.tabs:
-                tab.apply_preferences(new_prefs, self.palette)
-            self._sync_controls_from_active()
+            self._apply_palette_and_preferences()
 
         OptionsDialog(self.root, self.prefs, self.palette, on_apply)
+
+    def _apply_info_bar_chrome(self) -> None:
+        if self.palette.name == "light":
+            self.info_bar.configure(relief="sunken", bd=1, highlightthickness=0)
+        else:
+            self.info_bar.configure(
+                relief="flat",
+                bd=0,
+                highlightthickness=1,
+                highlightbackground=self.palette.border,
+            )
+
+    def _apply_palette_and_preferences(self) -> None:
+        self._menu_popup.close()
+        self.palette = get_palette(self.prefs.theme)
+        self._menu_popup.set_palette(self.palette)
+        apply_ttk_theme(self.root, self.palette)
+        apply_menu_theme(self.menubar, self.palette)
+        self._style_custom_menubar()
+        self._sync_menubar_visibility()
+        self._apply_info_bar_chrome()
+        self.empty_frame.configure(bg=self.palette.bg_empty)
+        self.update_banner.configure(bg=self.palette.banner_bg)
+        self.update_banner_label.configure(
+            bg=self.palette.banner_bg,
+            fg=self.palette.banner_fg,
+        )
+        self._pack_tab_strip()
+        self._render_tab_strip()
+        for tab in self.tabs:
+            tab.apply_preferences(self.prefs, self.palette)
+        self._sync_controls_from_active()
 
     def _load_prefs_file(self) -> None:
         path = filedialog.askopenfilename(
@@ -945,13 +1099,10 @@ class MainWindow:
 
     def _apply_loaded_preferences(self) -> None:
         self.highlighter.set_rules(self.prefs.highlight_rules)
-        self.palette = get_palette(self.prefs.theme)
-        apply_ttk_theme(self.root, self.palette)
-        self._pack_tab_strip()
-        self._render_tab_strip()
-        for tab in self.tabs:
-            tab.apply_preferences(self.prefs, self.palette)
-        self._sync_controls_from_active()
+        self.always_on_top_var.set(self.prefs.always_on_top)
+        self.root.attributes("-topmost", self.prefs.always_on_top)
+        self.hide_menu_var.set(self.prefs.hide_main_menu)
+        self._apply_palette_and_preferences()
 
     def _capture_session_state(self) -> None:
         self.prefs.open_files = [tab.file_path for tab in self.tabs]
@@ -973,6 +1124,7 @@ class MainWindow:
             self.prefs.geometry.state = state
 
     def _on_close_app(self) -> None:
+        self._close_custom_popups()
         if self._poll_job is not None:
             self.root.after_cancel(self._poll_job)
         if self._drop_job is not None:

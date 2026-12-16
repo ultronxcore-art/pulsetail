@@ -13,7 +13,7 @@ from ..models import AppPreferences, FileStatus, FollowDeactivateMode
 from ..search import SearchMatcher, SearchQuery, compile_search_matcher
 from ..tailer import LogFileReader
 from .search_bar import SearchBar
-from .theme import ThemePalette
+from .theme import ThemePalette, ThemedMenuPopup, apply_menu_theme, resolve_highlight_colors
 from .win_clipboard import copy_file_to_clipboard
 
 
@@ -57,8 +57,10 @@ class LogViewerTab(ttk.Frame):
         self._matches: List[Tuple[str, str]] = []
         self._current_match_idx: int = -1
         self._context_menu: Optional[tk.Menu] = None
+        self._popup_menu = ThemedMenuPopup(self, palette)
 
         self._build_ui()
+        self.bind("<Destroy>", self._on_destroy)
         self.apply_preferences(prefs, palette)
 
     def _build_ui(self) -> None:
@@ -80,6 +82,7 @@ class LogViewerTab(ttk.Frame):
 
         self.text = tk.Text(
             self,
+            padx=6,
             border=0,
             highlightthickness=0,
             wrap=tk.NONE,
@@ -184,9 +187,14 @@ class LogViewerTab(ttk.Frame):
             if self.on_state_change:
                 self.on_state_change()
 
+    def _on_destroy(self, event: tk.Event) -> None:
+        if event.widget is self:
+            self._popup_menu.close()
+
     def apply_preferences(self, prefs: AppPreferences, palette: ThemePalette) -> None:
         self.prefs = prefs
         self.palette = palette
+        self._popup_menu.set_palette(palette)
 
         text_font = tkfont.Font(family=prefs.font_family, size=prefs.font_size)
         tab_px = text_font.measure(" " * max(1, prefs.tab_width))
@@ -233,20 +241,25 @@ class LogViewerTab(ttk.Frame):
             if tag.startswith("hl_"):
                 self.text.tag_delete(tag)
         for idx, rule in enumerate(self.highlighter.rules):
+            fg, bg = resolve_highlight_colors(rule.fg_color, rule.bg_color, self.palette)
             self.text.tag_configure(
                 f"hl_{idx}",
-                foreground=rule.fg_color,
-                background=rule.bg_color,
+                foreground=fg,
+                background=bg,
             )
         self._raise_search_tags()
 
     def _configure_search_tags(self) -> None:
-        if self.palette.name == "dark":
-            self.text.tag_configure("search_match", background="#78350F", foreground="#FEF3C7")
-            self.text.tag_configure("search_current", background="#0284C7", foreground="#FFFFFF")
-        else:
-            self.text.tag_configure("search_match", background="#FEF08A", foreground="#111111")
-            self.text.tag_configure("search_current", background="#F59E0B", foreground="#111111")
+        self.text.tag_configure(
+            "search_match",
+            background=self.palette.search_match_bg,
+            foreground=self.palette.search_match_fg,
+        )
+        self.text.tag_configure(
+            "search_current",
+            background=self.palette.search_current_bg,
+            foreground=self.palette.search_current_fg,
+        )
         self._raise_search_tags()
 
     def _raise_search_tags(self) -> None:
@@ -486,14 +499,16 @@ class LogViewerTab(ttk.Frame):
     def _highlight_line_range(self, start_line: int, end_line: int) -> None:
         for line_no in range(start_line, end_line + 1):
             line_start = f"{line_no}.0"
-            line_end = f"{line_no}.end"
-            line_text = self.text.get(line_start, line_end)
+            line_next = f"{line_no + 1}.0"
             for idx in range(len(self.highlighter.rules)):
-                self.text.tag_remove(f"hl_{idx}", line_start, f"{line_no + 1}.0")
+                self.text.tag_remove(f"hl_{idx}", line_start, line_next)
+            if self.text.compare(line_start, ">=", "end-1c"):
+                continue
+            line_text = self.text.get(line_start, f"{line_no}.end")
             matched = self.highlighter.match_line(line_text)
             if matched is not None:
                 rule_idx = self.highlighter.rules.index(matched)
-                self.text.tag_add(f"hl_{rule_idx}", line_start, line_end)
+                self.text.tag_add(f"hl_{rule_idx}", line_start, line_next)
 
     def rehighlight_all(self) -> None:
         self._configure_highlight_tags()
@@ -628,10 +643,14 @@ class LogViewerTab(ttk.Frame):
             command=self.copy_file,
             state=tk.NORMAL if file_exists else tk.DISABLED,
         )
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
+        if self.palette.name == "light":
+            apply_menu_theme(menu, self.palette)
+            try:
+                menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                menu.grab_release()
+        else:
+            self._popup_menu.show(menu, event.x_root, event.y_root)
         return "break"
 
     def _on_ctrl_a(self, _event: tk.Event) -> str:
