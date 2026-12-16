@@ -1624,7 +1624,8 @@ class TestThemeSystem(unittest.TestCase):
                 self.assertFalse(app._dragging_tab)
 
                 # Context menu has Move Left / Move Right
-                app._show_tab_context_menu(mock.Mock(x_root=40, y_root=50), 0)
+                with mock.patch.object(tk.Menu, "tk_popup"):
+                    app._show_tab_context_menu(mock.Mock(x_root=40, y_root=50), 0)
                 menu = app._tab_context_menu
                 assert menu is not None
                 last = menu.index(tk.END)
