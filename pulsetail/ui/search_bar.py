@@ -58,13 +58,13 @@ class SearchBar(ttk.Frame):
         ).pack(side=tk.LEFT, padx=(0, 6))
 
         ttk.Checkbutton(
-            self, text="Aa", variable=self.case_var, command=self._on_toggle
+            self, text="Aa", style="Surface.TCheckbutton", variable=self.case_var, command=self._on_toggle
         ).pack(side=tk.LEFT, padx=(0, 4))
         ttk.Checkbutton(
-            self, text=".*", variable=self.regex_var, command=self._on_toggle
+            self, text=".*", style="Surface.TCheckbutton", variable=self.regex_var, command=self._on_toggle
         ).pack(side=tk.LEFT, padx=(0, 4))
         ttk.Checkbutton(
-            self, text="Filter", variable=self.filter_var, command=self._on_toggle
+            self, text="Filter", style="Surface.TCheckbutton", variable=self.filter_var, command=self._on_toggle
         ).pack(side=tk.LEFT, padx=(0, 8))
 
         self.status_label = tk.Label(

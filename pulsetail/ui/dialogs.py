@@ -17,7 +17,13 @@ from ..models import (
     TabShowThreshold,
 )
 from ..updater import UpdateInfo
-from .theme import ThemePalette
+from .theme import (
+    ThemePalette,
+    apply_window_chrome,
+    get_available_themes,
+    get_palette,
+    resolve_highlight_colors,
+)
 
 
 def _center_on_parent(win: tk.Toplevel, parent: tk.Tk, width: int, height: int) -> None:
@@ -32,6 +38,28 @@ def _center_on_parent(win: tk.Toplevel, parent: tk.Tk, width: int, height: int) 
     win.geometry(f"{width}x{height}+{x}+{y}")
 
 
+def _finalize_dialog(
+    win: tk.Toplevel,
+    parent: tk.Tk,
+    palette: ThemePalette,
+    min_width: int,
+    min_height: int,
+    grab: bool = False,
+) -> None:
+    """Auto-size dialog to fit widgets, center it, apply window chrome, and show."""
+    win.update_idletasks()
+    max_w = max(320, win.winfo_screenwidth() - 32)
+    max_h = max(240, win.winfo_screenheight() - 60)
+    width = min(max_w, max(min_width, win.winfo_reqwidth() + 8))
+    height = min(max_h, max(min_height, win.winfo_reqheight() + 8))
+    win.minsize(width, height)
+    _center_on_parent(win, parent, width, height)
+    apply_window_chrome(win, palette)
+    win.deiconify()
+    if grab:
+        win.grab_set()
+
+
 class HighlightingDialog(tk.Toplevel):
     """Dialog to manage ordered line-highlighting rules."""
 
@@ -43,10 +71,9 @@ class HighlightingDialog(tk.Toplevel):
         on_apply: Callable[[List[HighlightRule]], None],
     ) -> None:
         super().__init__(parent)
+        self.withdraw()
         self.title("Highlighting Rules — PulseTail")
-        _center_on_parent(self, parent, 680, 440)
         self.transient(parent)
-        self.grab_set()
         self.configure(bg=palette.bg_root)
 
         self.palette = palette
@@ -56,6 +83,7 @@ class HighlightingDialog(tk.Toplevel):
 
         self._build_ui()
         self._refresh_list()
+        _finalize_dialog(self, parent, palette, 680, 440, grab=True)
 
     def _build_ui(self) -> None:
         main = ttk.Frame(self, padding=12)
@@ -74,9 +102,11 @@ class HighlightingDialog(tk.Toplevel):
             bg=self.palette.bg_editor,
             fg=self.palette.fg_primary,
             selectbackground=self.palette.accent,
-            selectforeground="#0F172A",
+            selectforeground=self.palette.accent_fg,
             borderwidth=1,
-            highlightthickness=0,
+            highlightthickness=1,
+            highlightbackground=self.palette.border,
+            relief="flat",
         )
         self.listbox.grid(row=0, column=0, sticky="nsew")
         self.listbox.bind("<<ListboxSelect>>", self._on_select)
@@ -101,11 +131,27 @@ class HighlightingDialog(tk.Toplevel):
         self.bg_var = tk.StringVar(value="#7F1D1D")
 
         ttk.Label(right, text="Foreground Color:").grid(row=2, column=0, sticky="w")
-        self.fg_btn = tk.Button(right, width=10, command=self._pick_fg)
+        self.fg_btn = tk.Button(
+            right,
+            width=10,
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=self.palette.border,
+            command=self._pick_fg,
+        )
         self.fg_btn.grid(row=2, column=1, sticky="e", pady=4)
 
         ttk.Label(right, text="Background Color:").grid(row=3, column=0, sticky="w")
-        self.bg_btn = tk.Button(right, width=10, command=self._pick_bg)
+        self.bg_btn = tk.Button(
+            right,
+            width=10,
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=self.palette.border,
+            command=self._pick_bg,
+        )
         self.bg_btn.grid(row=3, column=1, sticky="e", pady=4)
 
         self.ignore_case_var = tk.BooleanVar(value=True)
@@ -146,7 +192,8 @@ class HighlightingDialog(tk.Toplevel):
             inv = " (invert)" if rule.invert_match else ""
             reg = " [regex]" if rule.use_regex else ""
             self.listbox.insert(tk.END, f"{marker}{prefix}{rule.pattern}{inv}{reg}")
-            self.listbox.itemconfig(idx, fg=rule.fg_color, bg=rule.bg_color)
+            fg, bg = resolve_highlight_colors(rule.fg_color, rule.bg_color, self.palette)
+            self.listbox.itemconfig(idx, fg=fg, bg=bg)
         if 0 <= self.selected_idx < len(self.rules):
             self.listbox.selection_set(self.selected_idx)
             self._load_editor(self.rules[self.selected_idx])
@@ -159,12 +206,13 @@ class HighlightingDialog(tk.Toplevel):
         self._refresh_list()
 
     def _load_editor(self, rule: HighlightRule) -> None:
-        self.listbox.configure(selectbackground=rule.bg_color, selectforeground=rule.fg_color)
+        fg, bg = resolve_highlight_colors(rule.fg_color, rule.bg_color, self.palette)
+        self.listbox.configure(selectbackground=bg, selectforeground=fg)
         self.pattern_var.set(rule.pattern)
         self.fg_var.set(rule.fg_color)
         self.bg_var.set(rule.bg_color)
-        self.fg_btn.configure(bg=rule.fg_color)
-        self.bg_btn.configure(bg=rule.bg_color)
+        self.fg_btn.configure(bg=fg)
+        self.bg_btn.configure(bg=bg)
         self.ignore_case_var.set(rule.ignore_case)
         self.invert_var.set(rule.invert_match)
         self.regex_var.set(rule.use_regex)
@@ -193,19 +241,25 @@ class HighlightingDialog(tk.Toplevel):
         return True
 
     def _pick_fg(self) -> None:
-        color = colorchooser.askcolor(color=self.fg_var.get(), parent=self)[1]
+        color = colorchooser.askcolor(color=self.fg_btn.cget("bg"), parent=self)[1]
         if color:
             self.fg_var.set(color)
             self.fg_btn.configure(bg=color)
 
     def _pick_bg(self) -> None:
-        color = colorchooser.askcolor(color=self.bg_var.get(), parent=self)[1]
+        color = colorchooser.askcolor(color=self.bg_btn.cget("bg"), parent=self)[1]
         if color:
             self.bg_var.set(color)
             self.bg_btn.configure(bg=color)
 
     def _add_rule(self) -> None:
-        self.rules.append(HighlightRule(pattern="NEW_PATTERN"))
+        self.rules.append(
+            HighlightRule(
+                pattern="NEW_PATTERN",
+                fg_color=self.palette.hl_error_fg,
+                bg_color=self.palette.hl_error_bg,
+            )
+        )
         self.selected_idx = len(self.rules) - 1
         self._refresh_list()
 
@@ -249,16 +303,16 @@ class OptionsDialog(tk.Toplevel):
         on_apply: Callable[[AppPreferences], None],
     ) -> None:
         super().__init__(parent)
+        self.withdraw()
         self.title("Options — PulseTail")
-        _center_on_parent(self, parent, 520, 545)
         self.transient(parent)
-        self.grab_set()
         self.configure(bg=palette.bg_root)
 
         self.prefs = copy.deepcopy(prefs)
         self.on_apply = on_apply
 
         self._build_ui()
+        _finalize_dialog(self, parent, palette, 520, 545, grab=True)
 
     def _build_ui(self) -> None:
         container = ttk.Frame(self, padding=12)
@@ -364,7 +418,7 @@ class OptionsDialog(tk.Toplevel):
         self.always_on_top_var = tk.BooleanVar(value=self.prefs.always_on_top)
         self.save_pos_var = tk.BooleanVar(value=self.prefs.save_window_position)
         self.check_updates_var = tk.BooleanVar(value=self.prefs.check_updates_on_startup)
-        self.theme_var = tk.StringVar(value=self.prefs.theme)
+        self.theme_var = tk.StringVar(value=get_palette(self.prefs.theme).label)
 
         ttk.Checkbutton(win_grp, text="Always on top", variable=self.always_on_top_var).grid(
             row=0, column=0, sticky="w"
@@ -377,8 +431,8 @@ class OptionsDialog(tk.Toplevel):
             win_grp,
             textvariable=self.theme_var,
             state="readonly",
-            values=["dark", "light"],
-            width=12,
+            values=[theme.label for theme in get_available_themes()],
+            width=18,
         ).grid(row=1, column=1, sticky="w", pady=(6, 0), padx=(12, 0))
         ttk.Checkbutton(
             win_grp, text="Check for updates on startup", variable=self.check_updates_var
@@ -408,7 +462,7 @@ class OptionsDialog(tk.Toplevel):
         self.always_on_top_var.set(defaults.always_on_top)
         self.save_pos_var.set(defaults.save_window_position)
         self.check_updates_var.set(defaults.check_updates_on_startup)
-        self.theme_var.set(defaults.theme)
+        self.theme_var.set(get_palette(defaults.theme).label)
 
     def _apply(self) -> None:
         self.prefs.font_family = self.font_family_var.get()
@@ -426,7 +480,7 @@ class OptionsDialog(tk.Toplevel):
         self.prefs.always_on_top = self.always_on_top_var.get()
         self.prefs.save_window_position = self.save_pos_var.get()
         self.prefs.check_updates_on_startup = self.check_updates_var.get()
-        self.prefs.theme = self.theme_var.get()
+        self.prefs.theme = get_palette(self.theme_var.get()).name
         self.on_apply(self.prefs)
         self.destroy()
 
@@ -436,8 +490,8 @@ class CliUsageDialog(tk.Toplevel):
 
     def __init__(self, parent: tk.Tk, palette: ThemePalette) -> None:
         super().__init__(parent)
+        self.withdraw()
         self.title("Command Line Usage — PulseTail")
-        _center_on_parent(self, parent, 540, 320)
         self.transient(parent)
         self.configure(bg=palette.bg_root)
 
@@ -457,6 +511,11 @@ class CliUsageDialog(tk.Toplevel):
             frame,
             bg=palette.bg_editor,
             fg=palette.fg_primary,
+            selectbackground=palette.selection_bg,
+            selectforeground=palette.selection_fg,
+            highlightthickness=1,
+            highlightbackground=palette.border,
+            relief="flat",
             border=0,
             wrap=tk.WORD,
             font=("Consolas", 10),
@@ -465,6 +524,7 @@ class CliUsageDialog(tk.Toplevel):
         txt.configure(state=tk.DISABLED)
         txt.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
         ttk.Button(frame, text="Close", command=self.destroy).pack(side=tk.RIGHT)
+        _finalize_dialog(self, parent, palette, 540, 320)
 
 
 class AboutDialog(tk.Toplevel):
@@ -505,8 +565,7 @@ class AboutDialog(tk.Toplevel):
                 side=tk.RIGHT, padx=(0, 6)
             )
 
-        _center_on_parent(self, parent, 400, 210)
-        self.deiconify()
+        _finalize_dialog(self, parent, palette, 400, 210)
 
 
 class UpdateDialog(tk.Toplevel):
@@ -542,8 +601,12 @@ class UpdateDialog(tk.Toplevel):
                 wrap=tk.WORD,
                 bg=palette.bg_surface,
                 fg=palette.fg_primary,
-                relief="solid",
-                bd=1,
+                selectbackground=palette.selection_bg,
+                selectforeground=palette.selection_fg,
+                highlightthickness=1,
+                highlightbackground=palette.border,
+                relief="flat",
+                bd=0,
                 font=("Segoe UI", 9),
             )
             notes.insert("1.0", info.release_notes)
@@ -566,8 +629,7 @@ class UpdateDialog(tk.Toplevel):
                 command=lambda: webbrowser.open(info.download_url),
             ).pack(side=tk.RIGHT, padx=(0, 6))
 
-        _center_on_parent(self, parent, 460, height)
-        self.deiconify()
+        _finalize_dialog(self, parent, palette, 460, height)
 
 
 class UpdateStatusDialog(tk.Toplevel):
@@ -590,7 +652,7 @@ class UpdateStatusDialog(tk.Toplevel):
         frame = ttk.Frame(self, padding=16)
         frame.pack(fill=tk.BOTH, expand=True)
 
-        fg = "#B91C1C" if is_error else palette.fg_primary
+        fg = palette.status_error if is_error else palette.fg_primary
         ttk.Label(
             frame,
             text=message,
@@ -603,6 +665,4 @@ class UpdateStatusDialog(tk.Toplevel):
             side=tk.RIGHT
         )
 
-        _center_on_parent(self, parent, 400, 150)
-        self.deiconify()
-        self.grab_set()
+        _finalize_dialog(self, parent, palette, 400, 150, grab=True)

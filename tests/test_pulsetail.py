@@ -8,7 +8,7 @@ import struct
 import sys
 import tempfile
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 import unittest
 from unittest import mock
 
@@ -24,11 +24,26 @@ from pulsetail.models import (
 from pulsetail.preferences import PreferencesManager
 from pulsetail.search import SearchQuery, compile_search_matcher
 from pulsetail.tailer import LogFileReader
-from pulsetail.ui.dialogs import HighlightingDialog
+from pulsetail.ui.dialogs import HighlightingDialog, OptionsDialog
 from pulsetail.ui.log_view import LogViewerTab
 from pulsetail.ui.main_window import MainWindow
 from pulsetail.ui.search_bar import SearchBar
-from pulsetail.ui.theme import DARK_THEME, LIGHT_THEME
+from pulsetail.ui.theme import (
+    CATPPUCCIN_LATTE_THEME,
+    CATPPUCCIN_MOCHA_THEME,
+    DARK_THEME,
+    DRACULA_THEME,
+    GRUVBOX_DARK_THEME,
+    LIGHT_THEME,
+    NORD_THEME,
+    ONE_DARK_THEME,
+    TOKYO_NIGHT_THEME,
+    ThemedMenuPopup,
+    apply_ttk_theme,
+    get_available_themes,
+    get_palette,
+    resolve_highlight_colors,
+)
 from pulsetail.ui.win_clipboard import DROPFILES, build_dropfiles_payload, copy_file_to_clipboard
 from pulsetail.updater import UpdateInfo, is_newer_version, parse_release_payload, parse_version
 
@@ -1192,10 +1207,10 @@ class TestLogViewerSearchAndFilter(unittest.TestCase):
 
         captured_menus: list[tk.Menu] = []
         with mock.patch.object(
-            tk.Menu,
-            "tk_popup",
+            ThemedMenuPopup,
+            "show",
             autospec=True,
-            side_effect=lambda menu_self, _x, _y: captured_menus.append(menu_self),
+            side_effect=lambda _popup_self, menu_self, _x, _y: captured_menus.append(menu_self),
         ):
             # Empty view: Copy and Select All disabled; Copy Full Path and Copy File enabled
             result = tab._show_context_menu(mock.Mock(x_root=10, y_root=20))
@@ -1378,6 +1393,172 @@ class TestLogViewerSearchAndFilter(unittest.TestCase):
         self.assertEqual(tab.total_line_count, 2)
         self.assertEqual(tab.text.get("1.0", "end-1c").splitlines(), ["L9", "L10"])
         self.assertEqual(tab.gutter.get("1.0", "end-1c").splitlines(), ["9", "10"])
+
+
+class TestThemeSystem(unittest.TestCase):
+    def test_palette_resolution_and_highlight_adaptation(self) -> None:
+        themes = get_available_themes()
+        self.assertGreaterEqual(len(themes), 9)
+        for expected in (
+            LIGHT_THEME,
+            DARK_THEME,
+            CATPPUCCIN_MOCHA_THEME,
+            CATPPUCCIN_LATTE_THEME,
+            DRACULA_THEME,
+            NORD_THEME,
+            TOKYO_NIGHT_THEME,
+            ONE_DARK_THEME,
+            GRUVBOX_DARK_THEME,
+        ):
+            self.assertIn(expected, themes)
+            self.assertIs(get_palette(expected.name), expected)
+            self.assertIs(get_palette(expected.label), expected)
+
+        self.assertIs(get_palette("catppuccin"), CATPPUCCIN_MOCHA_THEME)
+        self.assertIs(get_palette("unknown-theme"), LIGHT_THEME)
+
+        # Built-in default rules adapt to dark themes; custom rules stay intact
+        self.assertEqual(
+            resolve_highlight_colors("#800000", "#FFD2D2", DRACULA_THEME),
+            (DRACULA_THEME.hl_error_fg, DRACULA_THEME.hl_error_bg),
+        )
+        self.assertEqual(
+            resolve_highlight_colors("#055160", "#CFF4FC", CATPPUCCIN_MOCHA_THEME),
+            (CATPPUCCIN_MOCHA_THEME.hl_info_fg, CATPPUCCIN_MOCHA_THEME.hl_info_bg),
+        )
+        self.assertEqual(
+            resolve_highlight_colors("#123456", "#654321", DRACULA_THEME),
+            ("#123456", "#654321"),
+        )
+        self.assertEqual(
+            resolve_highlight_colors("#F8FAFC", "#7F1D1D", CATPPUCCIN_LATTE_THEME),
+            (CATPPUCCIN_LATTE_THEME.hl_warn_fg, CATPPUCCIN_LATTE_THEME.hl_warn_bg),
+        )
+        self.assertEqual(
+            resolve_highlight_colors("#F8FAFC", "#7F1D1D", TOKYO_NIGHT_THEME),
+            (TOKYO_NIGHT_THEME.hl_warn_fg, TOKYO_NIGHT_THEME.hl_warn_bg),
+        )
+
+    def test_ttk_theme_application_and_options_dialog_layout(self) -> None:
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+
+        for palette in get_available_themes():
+            apply_ttk_theme(root, palette)
+            style = ttk.Style(root)
+            if palette.name != "light":
+                self.assertEqual(style.theme_use(), "clam")
+                self.assertIn(
+                    ("readonly", palette.bg_editor),
+                    style.map("TCombobox", "fieldbackground"),
+                )
+                self.assertIn(
+                    ("readonly", palette.fg_primary),
+                    style.map("TCombobox", "foreground"),
+                )
+                self.assertEqual(
+                    style.lookup("TSpinbox", "fieldbackground"),
+                    palette.bg_editor,
+                )
+                self.assertEqual(
+                    style.lookup("Vertical.TScrollbar", "troughcolor"),
+                    palette.bg_root,
+                )
+                self.assertEqual(
+                    style.lookup("Surface.TCheckbutton", "background"),
+                    palette.bg_surface,
+                )
+
+        # OptionsDialog fits requested height without clipping bottom buttons and saves theme slug
+        applied: list[AppPreferences] = []
+        apply_ttk_theme(root, CATPPUCCIN_MOCHA_THEME)
+        dlg = OptionsDialog(
+            root,
+            AppPreferences(theme="catppuccin_mocha"),
+            CATPPUCCIN_MOCHA_THEME,
+            on_apply=applied.append,
+        )
+        self.assertEqual(dlg.theme_var.get(), "Catppuccin Mocha")
+        dlg.update_idletasks()
+        _, min_h = dlg.minsize()
+        self.assertGreaterEqual(min_h, dlg.winfo_reqheight())
+
+        dlg.theme_var.set("Dracula")
+        dlg._apply()
+        self.assertEqual(len(applied), 1)
+        self.assertEqual(applied[0].theme, "dracula")
+
+    def test_main_window_theme_menubar_and_full_line_highlighting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = os.path.join(tmp, "sample.log")
+            cfg_path = os.path.join(tmp, "prefs.json")
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write("ERROR failed\nINFO ok\n")
+            PreferencesManager.save_to_file(
+                AppPreferences(theme="catppuccin_mocha"),
+                cfg_path,
+            )
+
+            root = tk.Tk()
+            root.withdraw()
+            app = MainWindow(root, parse_args(["--config", cfg_path, log_path]))
+            try:
+                self.assertEqual(app.palette, CATPPUCCIN_MOCHA_THEME)
+                self.assertEqual(root.cget("menu"), "")
+                self.assertEqual(app.custom_menubar.winfo_manager(), "pack")
+                self.assertEqual(app.follow_chk.cget("style"), "Surface.TCheckbutton")
+                self.assertEqual(app.update_banner.cget("bg"), CATPPUCCIN_MOCHA_THEME.banner_bg)
+
+                for btn in app._menu_buttons:
+                    menu = root.nametowidget(app.menubar.entrycget(btn.cget("text"), "menu"))
+                    res = app._popup_custom_menu(btn, menu)
+                    self.assertEqual(res, "break")
+                    self.assertIsNotNone(app._active_popup)
+                    assert app._active_popup is not None
+                    self.assertEqual(app._active_popup.cget("bg"), CATPPUCCIN_MOCHA_THEME.border)
+                    # Second click on same button toggles popup closed cleanly
+                    app._popup_custom_menu(btn, menu)
+                    self.assertIsNone(app._active_popup)
+
+                # Highlight tag spans full line width (1.0 -> 2.0) and uses dark-adapted colors
+                tab = app._active_tab()
+                self.assertIsNotNone(tab)
+                assert tab is not None
+                self.assertEqual(
+                    [str(r) for r in tab.text.tag_ranges("hl_0")],
+                    ["1.0", "2.0"],
+                )
+                self.assertEqual(
+                    tab.text.tag_cget("hl_0", "background"),
+                    CATPPUCCIN_MOCHA_THEME.hl_error_bg,
+                )
+
+                # Right-click context menus in text and tab strip use borderless themed popup
+                tab._show_context_menu(mock.Mock(x_root=40, y_root=50))
+                self.assertIsNotNone(tab._popup_menu.active_popup)
+                assert tab._popup_menu.active_popup is not None
+                self.assertEqual(tab._popup_menu.active_popup.cget("bg"), CATPPUCCIN_MOCHA_THEME.border)
+                tab._popup_menu.close()
+
+                app._show_tab_context_menu(mock.Mock(x_root=40, y_root=50), 0)
+                self.assertIsNotNone(app._menu_popup.active_popup)
+                assert app._menu_popup.active_popup is not None
+                self.assertEqual(app._menu_popup.active_popup.cget("bg"), CATPPUCCIN_MOCHA_THEME.border)
+                app._menu_popup.close()
+
+                # Switching back to light restores native menubar
+                app.prefs.theme = "light"
+                app._apply_palette_and_preferences()
+                self.assertEqual(app.palette, LIGHT_THEME)
+                self.assertEqual(app.custom_menubar.winfo_manager(), "")
+                self.assertTrue(bool(root.cget("menu")))
+                self.assertEqual(
+                    tab.text.tag_cget("hl_0", "background"),
+                    "#FFD2D2",
+                )
+            finally:
+                app._on_close_app()
 
 
 if __name__ == "__main__":

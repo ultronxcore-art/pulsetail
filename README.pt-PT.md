@@ -4,16 +4,36 @@
 
 Um visualizador de ficheiros de log em tempo real, leve e com múltiplos separadores para Windows, desenvolvido em Python e Tkinter.
 
-![Pré-visualização do PulseTail](docs/preview.png)
+![Pré-visualização do PulseTail — Tema Claro e Pesquisa Regex](docs/preview.png)
+
+![Pré-visualização do PulseTail — Tema Tokyo Night e Filtro em Tempo Real](docs/preview-dark.png)
 
 ## Funcionalidades
 
-- **Leitura incremental em tempo real**: Monitoriza ficheiros de log em crescimento a partir do offset de bytes (lendo os últimos 512 KB na abertura inicial de ficheiros grandes), deteta truncagem/rotação de ficheiros e trata ficheiros em falta ou bloqueados sem falhas.
-- **Área de trabalho com múltiplos separadores**: Indicadores de estado por separador (`unchanged`, `changed`, `error`), menu de contexto (`Close`, `Close Others`, `Close All`), posição configurável (`top` / `bottom`) e limiar de visibilidade (`always`, `at_least_one`, `at_least_two`).
-- **Realce de linhas por regras**: Regras ordenadas com cores de texto e fundo personalizadas, `Ignore Case`, `Invert Match` e ativação/desativação individual (inclui regras predefinidas para `ERROR` e `INFO`).
-- **Modo Follow Tail**: Deslocamento automático para as linhas mais recentes com desativação configurável (`never`, `on_select`, `on_scroll_or_select`), além de `Jump to Top` e `Jump to Bottom`.
-- **Codificação e tipografia**: Suporte para `UTF-8` (com fallback para `cp1252`), `ANSI` (`cp1252`) e `ASCII`, bem como fonte, tamanho, espaçamento entre linhas, largura de tabulação, números de linha e quebra de linha configuráveis.
-- **Gestão de janela e preferências**: Sempre no topo (*always-on-top*), ocultar menu principal, predefinições de mosaico vertical (`Top Half`, `Bottom Half`, `1 Top Third`, `2 Middle Third`, `3 Bottom Third`), histórico de ficheiros recentes e persistência em JSON (`%APPDATA%\PulseTail\preferences.json`) ou Registo do Windows (`HKCU\Software\PulseTail`).
+- **Leitura incremental em tempo real**: Monitoriza ficheiros de log em crescimento a partir do offset de bytes (lendo os últimos 512 KB na abertura inicial de ficheiros grandes), deteta truncagem/rotação de ficheiros, aplica um limite configurável de linhas em memória (`max_lines`, por omissão `50.000`) e trata ficheiros em falta ou bloqueados sem falhas.
+- **Pesquisa e filtragem em tempo real**: Barra integrada (`Ctrl+F` para localizar, `Ctrl+Shift+F` para filtrar) com opções `Aa` (maiúsculas/minúsculas), `.*` (expressões regulares) e `Filter`, contador de ocorrências, navegação com `F3`/`Shift+F3` e acompanhamento em direto mantendo os números de linha originais.
+- **Temas e interface adaptada**: 9 temas integrados (`Light`, `Dark`, `Catppuccin Mocha`, `Catppuccin Latte`, `Dracula`, `Nord`, `Tokyo Night`, `One Dark`, `Gruvbox Dark`) com barra de título escura no Windows (DWM), menus/popups estilizados e adaptação automática das cores de realce predefinidas.
+- **Múltiplos separadores e menus de contexto**: Indicadores de estado por separador (`unchanged`, `changed`, `error`), menus de contexto no separador e no texto (`Reload`, `Clear View`, `Copy`, `Select All`, `Copy Full Path`, `Copy File` nativo para a área de transferência do Windows via `CF_HDROP`, `Open Containing Folder`, `Close`, `Close Others`, `Close All`), posição configurável (`top` / `bottom`) e limiar de visibilidade (`always`, `at_least_one`, `at_least_two`).
+- **Realce de linhas por regras**: Regras ordenadas com cores de texto e fundo personalizadas, `Ignore Case`, `Invert Match`, `Use Regex` (com validação) e ativação/desativação individual (inclui regras predefinidas para `ERROR` e `INFO`).
+- **Follow Tail e navegação**: Deslocamento automático para as linhas mais recentes com desativação configurável (`never`, `on_select`, `on_scroll_or_select`), `Clear View` (`Ctrl+L`), `Reload` (`F5`), `Jump to Top`, `Jump to Bottom` e atalhos entre separadores (`Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+1`–`Ctrl+9`).
+- **Codificação, arrastar-e-largar e tipografia**: Suporte para `UTF-8` (com fallback para `cp1252`), `ANSI` (`cp1252`) e `ASCII` com memorização de codificação por ficheiro na sessão, suporte nativo para arrastar e largar ficheiros no Windows (`WM_DROPFILES`), além de fonte, tamanho, espaçamento entre linhas, largura de tabulação, números de linha e quebra de linha configuráveis.
+- **Gestão de janela, preferências e atualizações**: Sempre no topo (*always-on-top*), ocultar menu principal (`Alt+M`), predefinições de mosaico vertical (`Top Half`, `Bottom Half`, `1 Top Third`, `2 Middle Third`, `3 Bottom Third`), histórico de ficheiros recentes, verificador de atualizações via GitHub Releases e persistência em JSON (`%APPDATA%\PulseTail\preferences.json`) ou Registo do Windows (`HKCU\Software\PulseTail`).
+
+## Atalhos de Teclado
+
+| Atalho | Ação |
+| :--- | :--- |
+| `Ctrl+O` | Abrir ficheiro(s) de log |
+| `Ctrl+W` | Fechar separador ativo |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Alternar para o separador seguinte / anterior |
+| `Ctrl+1` – `Ctrl+9` | Saltar para o separador 1–9 |
+| `Ctrl+F` | Abrir barra de pesquisa (`Find`) |
+| `Ctrl+Shift+F` | Abrir barra de filtragem (`Filter`) |
+| `F3` / `Shift+F3` | Ocorrência seguinte / anterior |
+| `Ctrl+L` | Limpar vista atual (`Clear View`) |
+| `F5` | Recarregar ficheiro do separador ativo |
+| `Ctrl+C` / `Ctrl+A` | Copiar seleção / Selecionar tudo |
+| `Alt+M` | Mostrar ou ocultar o menu principal |
 
 ## Instalação
 

@@ -1,16 +1,25 @@
 # Project Map
 
 - `main.py` — Application entry point launching Tkinter `MainWindow`.
-- `README.md` — Project overview, CLI options, PyInstaller build, and test instructions.
+- `README.md` — English project documentation, screenshots, CLI options, PyInstaller build, and test instructions.
+- `README.pt-PT.md` — Portuguese (PT-PT) project documentation, screenshots, CLI options, build, and test instructions.
+- `PulseTail.spec` — PyInstaller build specification bundling `PulseTail.exe` and application assets.
+- `docs/preview.png` — Light theme application preview screenshot with live regex search for documentation.
+- `docs/preview-dark.png` — Tokyo Night dark theme preview screenshot with live regex filtering for documentation.
 - `.github/workflows/release.yml` — GitHub Actions workflow syncing `__version__` and building `PulseTail.exe`.
 - `pulsetail/__init__.py` — Package root exposing `__version__`.
+- `pulsetail/cli.py` — Command-line argument parser (`CliOptions`, `parse_args`).
+- `pulsetail/highlighter.py` — `HighlightEngine` for ordered substring and regex rule matching.
 - `pulsetail/models.py` — Dataclasses and enums (`HighlightRule`, `AppPreferences`, `FileStatus`, `FollowDeactivateMode`, `TabShowThreshold`).
 - `pulsetail/preferences.py` — JSON and Windows Registry preferences persistence.
+- `pulsetail/search.py` — `SearchQuery` and `SearchMatcher` for live text search and line filtering.
+- `pulsetail/tailer.py` — `LogFileReader` for incremental byte-offset tailing, rotation detection, and encoding decoding.
 - `pulsetail/updater.py` — GitHub Releases update checker and version comparison utilities.
-- `pulsetail/ui/dialogs.py` — Modal dialogs (`HighlightingDialog`, `OptionsDialog`, `AboutDialog`, `UpdateDialog`, etc.).
-- `pulsetail/ui/log_view.py` — `LogViewerTab` widget with log tailing, gutter, highlighting, search, line buffer cap, and text context menu.
-- `pulsetail/ui/main_window.py` — `MainWindow` managing menus, toolbar, tabs, tab context menu, copy status flash, polling, and update banner.
-- `pulsetail/ui/theme.py` — Light and dark `ThemePalette` definitions and ttk style configuration.
+- `pulsetail/ui/dialogs.py` — Modal dialogs (`HighlightingDialog`, `OptionsDialog`, `CliUsageDialog`, `AboutDialog`, `UpdateDialog`, `UpdateStatusDialog`).
+- `pulsetail/ui/log_view.py` — `LogViewerTab` widget with log tailing, gutter, highlighting, search/filter, line buffer cap, and text context menu.
+- `pulsetail/ui/main_window.py` — `MainWindow` managing custom/native menus, toolbar, tabs, tab context menu, copy status flash, polling, and update banner.
+- `pulsetail/ui/search_bar.py` — Inline `SearchBar` widget with case-sensitive, regex, and filter toggles.
+- `pulsetail/ui/theme.py` — Nine `ThemePalette` definitions, ttk styling, `ThemedMenuPopup`, DWM window chrome, and adaptive highlight colors.
 - `pulsetail/ui/win_dnd.py` — Native Windows `WM_DROPFILES` drag-and-drop handler via `ctypes`.
 - `pulsetail/ui/win_clipboard.py` — Native Windows `CF_HDROP` clipboard helper for copying real files via `ctypes`.
 - `tests/test_pulsetail.py` — Unit and integration test suite for PulseTail.
