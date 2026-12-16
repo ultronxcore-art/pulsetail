@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import threading
 import tkinter as tk
 from collections import deque
 from tkinter import filedialog, messagebox, ttk
-from typing import Deque, List, Optional, Tuple
+from typing import Callable, Deque, List, Optional, Tuple
 
 from ..cli import CliOptions
 from ..highlighter import HighlightEngine
@@ -52,6 +53,7 @@ class MainWindow:
         self._update_queue: Deque[Tuple[bool, Optional[UpdateInfo], Optional[str]]] = deque()
         self._update_check_in_progress: bool = False
         self._latest_update_info: Optional[UpdateInfo] = None
+        self._status_flash_job: Optional[str] = None
 
         self.root.title("PulseTail")
         self._apply_window_icon()
@@ -78,7 +80,7 @@ class MainWindow:
         self._refresh_empty_state()
         self._schedule_poll()
         self._schedule_drop_poll()
-        if self.prefs.check_updates_on_startup:
+        if self.prefs.check_updates_on_startup and getattr(sys, "frozen", False):
             self._startup_update_job = self.root.after(
                 1500, lambda: self._start_update_check(silent=True)
             )
@@ -165,6 +167,21 @@ class MainWindow:
         # Edit
         edit_menu = tk.Menu(self.menubar, tearoff=0)
         edit_menu.add_command(label="Copy", accelerator="Ctrl+C", command=self._copy_active)
+        edit_menu.add_separator()
+        edit_menu.add_command(
+            label="Find...",
+            accelerator="Ctrl+F",
+            command=lambda: self._open_search(filter_mode=False),
+        )
+        edit_menu.add_command(
+            label="Filter...",
+            accelerator="Ctrl+Shift+F",
+            command=lambda: self._open_search(filter_mode=True),
+        )
+        edit_menu.add_command(label="Find Next", accelerator="F3", command=self._find_next)
+        edit_menu.add_command(label="Find Previous", accelerator="Shift+F3", command=self._find_prev)
+        edit_menu.add_separator()
+        edit_menu.add_command(label="Clear View", accelerator="Ctrl+L", command=self._clear_active_view)
         self.menubar.add_cascade(label="Edit", menu=edit_menu)
 
         # View
@@ -197,6 +214,7 @@ class MainWindow:
         )
         view_menu.add_cascade(label="Encoding", menu=enc_menu)
         view_menu.add_separator()
+        view_menu.add_command(label="Reload", accelerator="F5", command=self._reload_active_tab)
         view_menu.add_command(label="Jump to Top", command=self._jump_top)
         view_menu.add_command(label="Jump to Bottom", command=self._jump_bottom)
         view_menu.add_separator()
@@ -362,6 +380,31 @@ class MainWindow:
         self.root.bind("<Control-w>", lambda _e: self.close_active_tab())
         self.root.bind("<Alt-m>", lambda _e: self._toggle_menu_shortcut())
 
+        def _handle(fn: Callable[[], None]) -> Callable[[tk.Event], str]:
+            def _callback(_event: tk.Event) -> str:
+                fn()
+                return "break"
+
+            return _callback
+
+        self.root.bind("<Control-f>", _handle(lambda: self._open_search(filter_mode=False)))
+        self.root.bind("<Control-F>", _handle(lambda: self._open_search(filter_mode=False)))
+        self.root.bind("<Control-Shift-F>", _handle(lambda: self._open_search(filter_mode=True)))
+        self.root.bind("<Control-Shift-f>", _handle(lambda: self._open_search(filter_mode=True)))
+        self.root.bind("<F3>", _handle(self._find_next))
+        self.root.bind("<Shift-F3>", _handle(self._find_prev))
+        self.root.bind("<Control-l>", _handle(self._clear_active_view))
+        self.root.bind("<Control-L>", _handle(self._clear_active_view))
+        self.root.bind("<F5>", _handle(self._reload_active_tab))
+        self.root.bind("<Control-Tab>", _handle(lambda: self._cycle_tab(1)))
+        self.root.bind("<Control-Shift-Tab>", _handle(lambda: self._cycle_tab(-1)))
+        self.root.bind("<Control-ISO_Left_Tab>", _handle(lambda: self._cycle_tab(-1)))
+        for n in range(1, 10):
+            self.root.bind(
+                f"<Control-Key-{n}>",
+                _handle(lambda num=n: self._select_tab_number(num)),
+            )
+
     # ------------------------------------------------------------------
     # File & Tab Management
     # ------------------------------------------------------------------
@@ -379,7 +422,9 @@ class MainWindow:
             if os.path.isfile(path):
                 self.open_file(path, activate=True)
 
-    def open_file(self, path: str, activate: bool = True) -> None:
+    def open_file(
+        self, path: str, activate: bool = True, encoding: Optional[str] = None
+    ) -> None:
         abs_path = os.path.abspath(path)
         for idx, existing in enumerate(self.tabs):
             if existing.file_path == abs_path:
@@ -394,7 +439,16 @@ class MainWindow:
             self.highlighter,
             self.palette,
             on_state_change=self._sync_controls_from_active,
+            on_copy=self._show_transient_status,
         )
+        resolved_encoding = (
+            encoding
+            if encoding is not None
+            else self.prefs.open_file_encodings.get(abs_path)
+        )
+        if resolved_encoding in ("utf-8", "ansi", "ascii") and resolved_encoding != "utf-8":
+            tab.encoding = resolved_encoding
+            tab.reader.set_encoding(resolved_encoding)
         tab.poll_and_update()
         self.tabs.append(tab)
         self._record_recent_file(abs_path)
@@ -407,6 +461,7 @@ class MainWindow:
     def select_tab(self, index: int) -> None:
         if not (0 <= index < len(self.tabs)):
             return
+        self._cancel_status_flash()
         if 0 <= self.active_index < len(self.tabs):
             self.tabs[self.active_index].pack_forget()
         self.active_index = index
@@ -421,6 +476,7 @@ class MainWindow:
     def close_tab(self, index: int) -> None:
         if not (0 <= index < len(self.tabs)):
             return
+        self._cancel_status_flash()
         tab = self.tabs.pop(index)
         tab.destroy()
         if not self.tabs:
@@ -511,11 +567,67 @@ class MainWindow:
 
     def _show_tab_context_menu(self, event: tk.Event, index: int) -> None:
         self.select_tab(index)
+        file_exists = 0 <= index < len(self.tabs) and os.path.isfile(self.tabs[index].file_path)
         menu = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label="Reload", command=lambda: self._reload_tab(index))
+        menu.add_command(label="Clear View", command=lambda: self._clear_tab_view(index))
+        menu.add_separator()
+        menu.add_command(label="Copy Full Path", command=lambda: self._copy_tab_path(index))
+        menu.add_command(
+            label="Copy File",
+            command=lambda: self._copy_tab_file(index),
+            state=tk.NORMAL if file_exists else tk.DISABLED,
+        )
+        menu.add_command(
+            label="Open Containing Folder",
+            command=lambda: self._open_containing_folder(index),
+        )
+        menu.add_separator()
         menu.add_command(label="Close", command=lambda: self.close_tab(index))
         menu.add_command(label="Close Others", command=self.close_other_tabs)
         menu.add_command(label="Close All", command=self.close_all_tabs)
         menu.tk_popup(event.x_root, event.y_root)
+
+    def _clear_active_view(self) -> None:
+        self._clear_tab_view(self.active_index)
+
+    def _clear_tab_view(self, index: int) -> None:
+        if 0 <= index < len(self.tabs):
+            self.tabs[index].clear_view()
+
+    def _reload_active_tab(self) -> None:
+        self._reload_tab(self.active_index)
+
+    def _reload_tab(self, index: int) -> None:
+        if 0 <= index < len(self.tabs):
+            self.tabs[index].reload_file()
+
+    def _cycle_tab(self, delta: int) -> None:
+        if len(self.tabs) <= 1:
+            return
+        self.select_tab((self.active_index + delta) % len(self.tabs))
+
+    def _select_tab_number(self, number: int) -> None:
+        idx = number - 1
+        if 0 <= idx < len(self.tabs):
+            self.select_tab(idx)
+
+    def _copy_tab_path(self, index: int) -> None:
+        if 0 <= index < len(self.tabs):
+            self.tabs[index].copy_file_path()
+
+    def _copy_tab_file(self, index: int) -> None:
+        if 0 <= index < len(self.tabs):
+            self.tabs[index].copy_file()
+
+    def _open_containing_folder(self, index: int) -> None:
+        if not (0 <= index < len(self.tabs)):
+            return
+        path = os.path.normpath(self.tabs[index].file_path)
+        try:
+            subprocess.Popen(["explorer", f"/select,{path}"])
+        except OSError:
+            pass
 
     def _status_color(self, status: FileStatus) -> str:
         if status == FileStatus.ERROR:
@@ -634,20 +746,42 @@ class MainWindow:
             return self.tabs[self.active_index]
         return None
 
+    def _cancel_status_flash(self) -> None:
+        if self._status_flash_job is not None:
+            self.root.after_cancel(self._status_flash_job)
+            self._status_flash_job = None
+
+    def _show_transient_status(self, message: str, duration_ms: int = 2000) -> None:
+        self._cancel_status_flash()
+        self.info_bar.configure(
+            text=message,
+            bg=self.palette.bg_info_bar,
+            fg=self.palette.fg_primary,
+        )
+        self._status_flash_job = self.root.after(duration_ms, self._restore_info_bar)
+
+    def _restore_info_bar(self) -> None:
+        self._cancel_status_flash()
+        self._sync_controls_from_active()
+
     def _sync_controls_from_active(self) -> None:
         tab = self._active_tab()
         if tab is None:
             self.follow_var.set(True)
             self.encoding_var.set("UTF-8")
-            self.info_bar.configure(
-                text="Select a log file to view...",
-                bg=self.palette.bg_info_bar,
-                fg=self.palette.fg_primary,
-            )
+            if self._status_flash_job is None:
+                self.info_bar.configure(
+                    text="Select a log file to view...",
+                    bg=self.palette.bg_info_bar,
+                    fg=self.palette.fg_primary,
+                )
             return
 
         self.follow_var.set(tab.follow_tail)
         self.encoding_var.set(tab.encoding.upper())
+
+        if self._status_flash_job is not None:
+            return
 
         if tab.status == FileStatus.ERROR:
             self.info_bar.configure(
@@ -656,8 +790,11 @@ class MainWindow:
                 fg="#991B1B",
             )
         else:
+            info_text = f"{tab.file_path}  —  {tab.line_count} lines, {tab.file_size:,} B"
+            if tab.is_filtered:
+                info_text += f"  [Filtered: {tab.visible_line_count}/{tab.total_line_count}]"
             self.info_bar.configure(
-                text=f"{tab.file_path}  —  {tab.line_count} lines, {tab.file_size:,} B",
+                text=info_text,
                 bg=self.palette.bg_elevated,
                 fg=self.palette.fg_primary,
             )
@@ -698,6 +835,21 @@ class MainWindow:
         tab = self._active_tab()
         if tab is not None:
             tab.copy_selection()
+
+    def _open_search(self, filter_mode: bool = False) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.open_search_bar(filter_mode=filter_mode)
+
+    def _find_next(self) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.find_next()
+
+    def _find_prev(self) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.find_prev()
 
     def _toggle_always_on_top(self) -> None:
         self.prefs.always_on_top = self.always_on_top_var.get()
@@ -803,6 +955,7 @@ class MainWindow:
 
     def _capture_session_state(self) -> None:
         self.prefs.open_files = [tab.file_path for tab in self.tabs]
+        self.prefs.open_file_encodings = {tab.file_path: tab.encoding for tab in self.tabs}
         self.prefs.current_tab_index = max(0, self.active_index)
         if self.prefs.save_window_position:
             state = "normal"
@@ -828,6 +981,9 @@ class MainWindow:
             self.root.after_cancel(self._startup_update_job)
         if self._update_poll_job is not None:
             self.root.after_cancel(self._update_poll_job)
+        self._cancel_status_flash()
+        if self._status_flash_job is not None:
+            self.root.after_cancel(self._status_flash_job)
         self._drop_handler.detach()
         self._capture_session_state()
         try:

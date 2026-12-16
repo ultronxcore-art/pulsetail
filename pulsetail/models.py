@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import List
+from typing import Dict, List
 
 
 class FileStatus(Enum):
@@ -42,6 +42,7 @@ class HighlightRule:
     ignore_case: bool = True
     invert_match: bool = False
     enabled: bool = True
+    use_regex: bool = False
 
 
 @dataclass
@@ -64,6 +65,7 @@ class AppPreferences:
     line_spacing: int = 0
     wrap_column: int = 0  # 0 = no wrap
     tab_width: int = 4
+    max_lines: int = 50000
     show_line_markers: bool = True
     update_interval_ms: int = 250
     always_on_top: bool = False
@@ -86,4 +88,5 @@ class AppPreferences:
     )
     recent_files: List[str] = field(default_factory=list)
     open_files: List[str] = field(default_factory=list)
+    open_file_encodings: Dict[str, str] = field(default_factory=dict)
     current_tab_index: int = 0

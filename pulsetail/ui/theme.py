@@ -25,6 +25,7 @@ class ThemePalette:
     status_changed: str
     status_error: str
     selection_bg: str
+    selection_fg: str
     bg_empty: str
     bg_info_bar: str
 
@@ -46,6 +47,7 @@ DARK_THEME = ThemePalette(
     status_changed="#F59E0B",
     status_error="#EF4444",
     selection_bg="#1D4ED8",
+    selection_fg="#FFFFFF",
     bg_empty="#1E293B",
     bg_info_bar="#334155",
 )
@@ -67,6 +69,7 @@ LIGHT_THEME = ThemePalette(
     status_changed="#ED6C02",
     status_error="#D32F2F",
     selection_bg="#CCE8FF",
+    selection_fg="#111111",
     bg_empty="#A0A0A0",
     bg_info_bar="#FFF9C4",
 )
