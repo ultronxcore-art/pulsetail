@@ -4,16 +4,36 @@
 
 A lightweight, real-time multi-tab log file viewer for Windows built in Python and Tkinter.
 
-![PulseTail Preview](docs/preview.png)
+![PulseTail Preview — Light Theme & Regex Search](docs/preview.png)
+
+![PulseTail Preview — Tokyo Night Theme & Live Filter](docs/preview-dark.png)
 
 ## Features
 
-- **Real-time incremental tailing**: Monitors growing log files from byte offsets (tailing the last 512 KB on initial load of huge files), detects file truncation/rotation, and handles missing or locked files gracefully.
-- **Multi-tab workspace**: Per-tab status indicators (`unchanged`, `changed`, `error`), tab context menu (`Close`, `Close Others`, `Close All`), configurable tab position (`top` / `bottom`), and visibility threshold (`always`, `at_least_one`, `at_least_two`).
-- **Rule-based line highlighting**: Ordered highlight rules with custom foreground/background colors, `Ignore Case`, `Invert Match`, and enable/disable toggles (includes default `ERROR` and `INFO` rules).
-- **Follow Tail mode**: Automatic scrolling to new lines with configurable deactivation (`never`, `on_select`, `on_scroll_or_select`), plus `Jump to Top` and `Jump to Bottom`.
-- **Encoding & typography**: `UTF-8` (with `cp1252` fallback), `ANSI` (`cp1252`), and `ASCII` decoding, plus configurable font family, font size, line spacing, tab width, line markers/numbers, and wrap column.
-- **Window management & preferences**: Always-on-top, hide main menu, vertical tiling presets (`Top Half`, `Bottom Half`, `1 Top Third`, `2 Middle Third`, `3 Bottom Third`), recent files history, and JSON (`%APPDATA%\PulseTail\preferences.json`) or Windows Registry (`HKCU\Software\PulseTail`) persistence.
+- **Real-time incremental tailing**: Monitors growing log files from byte offsets (tailing the last 512 KB on initial load of huge files), detects file truncation/rotation, enforces a configurable `max_lines` buffer cap (default `50,000` lines), and handles missing or locked files gracefully.
+- **Live search & line filtering**: Inline search bar (`Ctrl+F` to find, `Ctrl+Shift+F` to filter) with case-sensitive (`Aa`), regular expression (`.*`), and `Filter` toggles, match counters, `F3`/`Shift+F3` navigation, and live tailing in filtered mode while preserving original line numbers.
+- **Themes & custom chrome**: 9 built-in themes (`Light`, `Dark`, `Catppuccin Mocha`, `Catppuccin Latte`, `Dracula`, `Nord`, `Tokyo Night`, `One Dark`, `Gruvbox Dark`) with Windows DWM dark title bars, themed popups/menus, and automatic highlight adaptation for built-in color rules.
+- **Multi-tab workspace & context menus**: Per-tab status indicators (`unchanged`, `changed`, `error`), tab and viewer context menus (`Reload`, `Clear View`, `Copy`, `Select All`, `Copy Full Path`, native Windows `CF_HDROP` `Copy File`, `Open Containing Folder`, `Close`, `Close Others`, `Close All`), configurable tab position (`top` / `bottom`), and visibility threshold (`always`, `at_least_one`, `at_least_two`).
+- **Rule-based line highlighting**: Ordered highlight rules with custom foreground/background colors, `Ignore Case`, `Invert Match`, `Use Regex` (with validation), and enable/disable toggles (includes default `ERROR` and `INFO` rules).
+- **Follow Tail & navigation**: Automatic scrolling to new lines with configurable deactivation (`never`, `on_select`, `on_scroll_or_select`), `Clear View` (`Ctrl+L`), `Reload` (`F5`), `Jump to Top`, `Jump to Bottom`, and tab shortcuts (`Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+1`–`Ctrl+9`).
+- **Encoding, drag-and-drop & typography**: `UTF-8` (with `cp1252` fallback), `ANSI` (`cp1252`), and `ASCII` decoding with per-tab session encoding persistence, native Windows `WM_DROPFILES` drag-and-drop, plus configurable font family, font size, line spacing, tab width, line numbers, and wrap column.
+- **Window management, preferences & updates**: Always-on-top, hide main menu (`Alt+M`), vertical tiling presets (`Top Half`, `Bottom Half`, `1 Top Third`, `2 Middle Third`, `3 Bottom Third`), recent files history, GitHub Releases update checker, and JSON (`%APPDATA%\PulseTail\preferences.json`) or Windows Registry (`HKCU\Software\PulseTail`) persistence.
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl+O` | Open log file(s) |
+| `Ctrl+W` | Close active tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch to next / previous tab |
+| `Ctrl+1` – `Ctrl+9` | Jump to tab 1–9 |
+| `Ctrl+F` | Open inline Find bar |
+| `Ctrl+Shift+F` | Open inline Filter bar |
+| `F3` / `Shift+F3` | Find next / previous match |
+| `Ctrl+L` | Clear active view |
+| `F5` | Reload active tab from disk |
+| `Ctrl+C` / `Ctrl+A` | Copy selection / Select all |
+| `Alt+M` | Show or hide main menu |
 
 ## Installation
 
