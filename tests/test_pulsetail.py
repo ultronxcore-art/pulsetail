@@ -1578,6 +1578,8 @@ class TestThemeSystem(unittest.TestCase):
             try:
                 self.assertTrue(bool(root.bind("<Control-Shift-Prior>")))
                 self.assertTrue(bool(root.bind("<Control-Shift-Next>")))
+                self.assertTrue(bool(root.bind("<Control-Shift-Left>")))
+                self.assertTrue(bool(root.bind("<Control-Shift-Right>")))
 
                 app.select_tab(0)
                 self.assertEqual([os.path.basename(t.file_path) for t in app.tabs], ["a.log", "b.log", "c.log"])

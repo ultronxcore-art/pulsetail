@@ -26,7 +26,7 @@ A lightweight, real-time multi-tab log file viewer for Windows built in Python a
 | `Ctrl+O` | Open log file(s) |
 | `Ctrl+W` | Close active tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch to next / previous tab |
-| `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` | Move active tab left / right |
+| `Ctrl+Shift+Left` / `Ctrl+Shift+Right` | Move active tab left / right (also `Ctrl+Shift+PageUp` / `PageDown`) |
 | `Ctrl+1` – `Ctrl+9` | Jump to tab 1–9 |
 | `Ctrl+F` | Open inline Find bar |
 | `Ctrl+Shift+F` | Open inline Filter bar |
