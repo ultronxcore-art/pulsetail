@@ -515,6 +515,8 @@ class TestMainWindowSmoke(unittest.TestCase):
                     "Copy Full Path",
                     "Copy File",
                     "Open Containing Folder",
+                    "Move Left",
+                    "Move Right",
                     "Close",
                     "Close Others",
                     "Close All",
@@ -1557,6 +1559,87 @@ class TestThemeSystem(unittest.TestCase):
                     tab.text.tag_cget("hl_0", "background"),
                     "#FFD2D2",
                 )
+            finally:
+                app._on_close_app()
+
+    def test_tab_reordering_move_and_drag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "pulsetail.json")
+            log1 = os.path.join(tmp, "a.log")
+            log2 = os.path.join(tmp, "b.log")
+            log3 = os.path.join(tmp, "c.log")
+            for p in (log1, log2, log3):
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write("line\n")
+
+            root = tk.Tk()
+            root.withdraw()
+            app = MainWindow(root, parse_args(["--config", cfg_path, log1, log2, log3]))
+            try:
+                self.assertTrue(bool(root.bind("<Control-Shift-Prior>")))
+                self.assertTrue(bool(root.bind("<Control-Shift-Next>")))
+
+                app.select_tab(0)
+                self.assertEqual([os.path.basename(t.file_path) for t in app.tabs], ["a.log", "b.log", "c.log"])
+                self.assertEqual(app.active_index, 0)
+
+                # Move active tab right: 0 -> 2
+                self.assertTrue(app.move_tab(0, 2))
+                self.assertEqual([os.path.basename(t.file_path) for t in app.tabs], ["b.log", "c.log", "a.log"])
+                self.assertEqual(app.active_index, 2)
+
+                # Move non-active tab across active tab: 0 -> 2 (active shifts 2 -> 1)
+                self.assertTrue(app.move_tab(0, 2))
+                self.assertEqual([os.path.basename(t.file_path) for t in app.tabs], ["c.log", "a.log", "b.log"])
+                self.assertEqual(app.active_index, 1)
+
+                # Keyboard helper moves active tab left/right
+                app._move_active_tab(-1)
+                self.assertEqual([os.path.basename(t.file_path) for t in app.tabs], ["a.log", "c.log", "b.log"])
+                self.assertEqual(app.active_index, 0)
+                app._move_active_tab(-1)  # no-op at boundary
+                self.assertEqual(app.active_index, 0)
+
+                # Invalid/no-op moves return False
+                self.assertFalse(app.move_tab(0, 0))
+                self.assertFalse(app.move_tab(-1, 1))
+                self.assertFalse(app.move_tab(0, 99))
+
+                # Simulated drag of tab 0 past tab 1 midpoint
+                root.update_idletasks()
+                p0, p1, p2 = app._tab_pills
+                with mock.patch.object(p0, "winfo_rootx", return_value=0), \
+                     mock.patch.object(p0, "winfo_width", return_value=80), \
+                     mock.patch.object(p1, "winfo_rootx", return_value=80), \
+                     mock.patch.object(p1, "winfo_width", return_value=100), \
+                     mock.patch.object(p2, "winfo_rootx", return_value=180), \
+                     mock.patch.object(p2, "winfo_width", return_value=100):
+                    app._on_tab_press(mock.Mock(x_root=20), 0)
+                    app._on_tab_drag(mock.Mock(x_root=150))
+                    app._on_tab_release(mock.Mock(x_root=150))
+
+                self.assertEqual([os.path.basename(t.file_path) for t in app.tabs], ["c.log", "a.log", "b.log"])
+                self.assertEqual(app.active_index, 1)
+                self.assertIsNone(app._drag_tab_index)
+                self.assertFalse(app._dragging_tab)
+
+                # Context menu has Move Left / Move Right
+                app._show_tab_context_menu(mock.Mock(x_root=40, y_root=50), 0)
+                menu = app._tab_context_menu
+                assert menu is not None
+                last = menu.index(tk.END)
+                labels = [
+                    menu.entrycget(i, "label")
+                    for i in range((last if last is not None else -1) + 1)
+                    if menu.type(i) != "separator"
+                ]
+                self.assertIn("Move Left", labels)
+                self.assertIn("Move Right", labels)
+                left_idx = next(i for i in range(last + 1) if menu.type(i) != "separator" and menu.entrycget(i, "label") == "Move Left")
+                right_idx = next(i for i in range(last + 1) if menu.type(i) != "separator" and menu.entrycget(i, "label") == "Move Right")
+                self.assertEqual(menu.entrycget(left_idx, "state"), tk.DISABLED)
+                self.assertEqual(menu.entrycget(right_idx, "state"), tk.NORMAL)
+                app._menu_popup.close()
             finally:
                 app._on_close_app()
 
