@@ -6,6 +6,7 @@
 - `PulseTail.spec` — PyInstaller build specification bundling `PulseTail.exe` and application assets.
 - `docs/preview.png` — Light theme application preview screenshot with live regex search for documentation.
 - `docs/preview-dark.png` — Tokyo Night dark theme preview screenshot with live regex filtering for documentation.
+- `.github/workflows/pages.yml` — GitHub Actions workflow deploying `site/` to GitHub Pages.
 - `.github/workflows/release.yml` — GitHub Actions workflow syncing `__version__` and building `PulseTail.exe`.
 - `pulsetail/__init__.py` — Package root exposing `__version__`.
 - `pulsetail/cli.py` — Command-line argument parser (`CliOptions`, `parse_args`).
@@ -22,4 +23,10 @@
 - `pulsetail/ui/theme.py` — Nine `ThemePalette` definitions, ttk styling, `ThemedMenuPopup`, DWM window chrome, and adaptive highlight colors.
 - `pulsetail/ui/win_dnd.py` — Native Windows `WM_DROPFILES` drag-and-drop handler via `ctypes`.
 - `pulsetail/ui/win_clipboard.py` — Native Windows `CF_HDROP` clipboard helper for copying real files via `ctypes`.
+- `site/index.html` — Static GitHub Pages landing page (English default, PT-PT switcher, dark theme).
+- `site/styles.css` — Responsive dark/light theme and simulator styling for the PulseTail website.
+- `site/app.js` — Website i18n, latest GitHub Release fetcher, theme swatches, and interactive log simulator.
+- `site/assets/preview.png` — Light theme screenshot asset served by the static website.
+- `site/assets/preview-dark.png` — Tokyo Night dark theme screenshot asset served by the static website.
+- `site/assets/pulsetail_32.png` — PulseTail icon asset used in website header and simulator titlebar.
 - `tests/test_pulsetail.py` — Unit and integration test suite for PulseTail.

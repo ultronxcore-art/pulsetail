@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PulseTail — Real-Time Multi-Tab Log Viewer for Windows</title>
+  <meta name="description" content="Lightweight, multi-tab real-time log file viewer for Windows with instant Regex search, live filtering, custom highlight rules, and 9 built-in themes." />
+  <link rel="icon" type="image/png" href="./assets/pulsetail_32.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand">
+        <img src="./assets/pulsetail_32.png" alt="PulseTail logo" />
+        <span>PulseTail</span>
+        <span id="header-version" class="version-pill mono">v1.0.5</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#screenshots" data-i18n="navShots">Screenshots</a>
+        <a href="#simulator" data-i18n="navSim">Simulator</a>
+        <a href="#themes" data-i18n="navThemes">Themes</a>
+        <a href="#features" data-i18n="navFeatures">Features</a>
+        <a href="#shortcuts" data-i18n="navShortcuts">Shortcuts &amp; CLI</a>
+      </nav>
+
+      <div class="header-actions">
+        <button id="toggle-site-mode" type="button" class="btn-outline" data-i18n="siteModeLight">Light Mode</button>
+
+        <div class="lang-group" role="group" aria-label="Language switcher">
+          <button id="lang-en" type="button" class="lang-btn active">EN</button>
+          <button id="lang-pt" type="button" class="lang-btn">PT</button>
+        </div>
+
+        <a href="https://github.com/ultronxcore-art/pulsetail" target="_blank" rel="noopener noreferrer" class="btn-outline">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top" class="container main-content">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="hero-badge">
+        <span class="hero-badge-dot"></span>
+        <span data-i18n="heroBadge">Windows • Python &amp; Tkinter • Standalone Executable</span>
+      </div>
+
+      <h1 data-i18n="heroTitle">Tail your logs in real time, fast and distraction-free.</h1>
+
+      <p data-i18n="heroSubtitle">
+        PulseTail pairs classic incremental tailing with multi-tab monitoring, instant Regex search and live filtering, custom highlight rules, and 9 built-in themes for Windows.
+      </p>
+
+      <div class="hero-cta">
+        <a id="download-btn" href="https://github.com/ultronxcore-art/pulsetail/releases/latest" target="_blank" rel="noopener noreferrer" class="btn-primary">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span id="download-btn-label">Download PulseTail.exe (v1.0.5)</span>
+        </a>
+
+        <a href="#simulator" class="btn-secondary" data-i18n="trySimBtn">Try Live Simulator</a>
+      </div>
+
+      <div id="release-meta" class="release-meta"></div>
+    </section>
+
+    <!-- Real Screenshots -->
+    <section id="screenshots">
+      <div class="section-head">
+        <div>
+          <h2 data-i18n="shotHeading">Real Application Screenshots</h2>
+          <p data-i18n="shotSub">Inspect the real desktop app in Tokyo Night dark mode and Light mode, or compare side by side.</p>
+        </div>
+
+        <div class="seg-group" role="group" aria-label="Screenshot selector">
+          <button id="shot-dark" type="button" class="seg-btn active" data-i18n="btnShotDark">Tokyo Night (Dark)</button>
+          <button id="shot-light" type="button" class="seg-btn" data-i18n="btnShotLight">Light Theme (Regex)</button>
+          <button id="shot-both" type="button" class="seg-btn" data-i18n="btnShotBoth">Side by Side</button>
+        </div>
+      </div>
+
+      <div id="single-shot-card" class="shot-card">
+        <div class="shot-card-bar">
+          <span id="single-shot-caption"></span>
+          <span id="single-shot-source" class="mono"></span>
+        </div>
+        <div class="shot-card-body">
+          <img id="single-shot-img" src="./assets/preview-dark.png" alt="PulseTail real application screenshot" />
+        </div>
+      </div>
+
+      <div id="both-shot-grid" class="both-grid">
+        <figure class="shot-card" style="margin:0;">
+          <figcaption class="shot-card-bar">
+            <span data-i18n="capDark">Tokyo Night Theme with Live Regex Filtering</span>
+            <span class="mono">docs/preview-dark.png</span>
+          </figcaption>
+          <div class="shot-card-body">
+            <img src="./assets/preview-dark.png" alt="PulseTail Tokyo Night Theme" />
+          </div>
+        </figure>
+
+        <figure class="shot-card" style="margin:0;">
+          <figcaption class="shot-card-bar">
+            <span data-i18n="capLight">Light Theme with Live Regex Search</span>
+            <span class="mono">docs/preview.png</span>
+          </figcaption>
+          <div class="shot-card-body">
+            <img src="./assets/preview.png" alt="PulseTail Light Theme" />
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Interactive Simulator -->
+    <section id="simulator">
+      <div class="section-head">
+        <div>
+          <h2 data-i18n="simHeading">Interactive Browser Simulator</h2>
+          <p data-i18n="simSub">Faithful window replica: full-height gutter, classic scrollbars, text-width highlighting, and bottom Find/Filter bar.</p>
+        </div>
+
+        <div class="sim-controls">
+          <label for="sim-theme-select" style="font-size:12px;color:var(--muted);" data-i18n="themeLabel">Theme:</label>
+          <select id="sim-theme-select" class="sim-select"></select>
+          <button id="sim-add-line" type="button" class="btn-outline" data-i18n="injectLine">+ Simulate Log</button>
+          <button id="sim-stream-btn" type="button" class="btn-outline" data-i18n="streamOff">Auto-Stream: OFF</button>
+          <button id="sim-toggle-find" type="button" class="btn-outline" data-i18n="toggleFind">Find (Ctrl+F)</button>
+          <button id="sim-show-menu" type="button" class="btn-outline hidden">Show Menu (Alt+M)</button>
+        </div>
+      </div>
+
+      <div id="app-window" class="app-window ui-font">
+        <div id="app-titlebar" class="app-titlebar">
+          <div class="app-title-left">
+            <img src="./assets/pulsetail_32.png" alt="" />
+            <span>PulseTail</span>
+          </div>
+          <div class="app-title-right" aria-hidden="true">
+            <span>—</span>
+            <span>□</span>
+            <span>×</span>
+          </div>
+        </div>
+
+        <div id="app-menubar" class="app-menubar">
+          <div class="menu-strip">
+            <button type="button" class="menu-btn" data-menu="file">File</button>
+            <button type="button" class="menu-btn" data-menu="edit">Edit</button>
+            <button type="button" class="menu-btn" data-menu="view">View</button>
+            <button type="button" class="menu-btn" data-menu="preferences">Preferences</button>
+            <button type="button" class="menu-btn" data-menu="help">Help</button>
+          </div>
+          <div id="menubar-dropdown" class="menubar-dropdown hidden"></div>
+        </div>
+
+        <div id="app-toolbar" class="app-toolbar">
+          <button id="tb-open" type="button" class="tb-btn">Open</button>
+          <button id="tb-highlighting" type="button" class="tb-btn">Highlighting</button>
+
+          <label class="tb-check">
+            <input id="tb-follow-chk" type="checkbox" />
+            <span>Follow Tail</span>
+          </label>
+
+          <select id="tb-encoding" class="tb-select" aria-label="Encoding">
+            <option value="UTF-8">UTF-8</option>
+            <option value="ANSI">ANSI</option>
+            <option value="ASCII">ASCII</option>
+          </select>
+
+          <div id="tb-info-bar" class="tb-info-bar">Select a log file to view...</div>
+
+          <div id="hl-popover" class="hl-popover hidden">
+            <div class="hl-popover-head">
+              <span>Highlighting Rules</span>
+              <button id="hl-close" type="button" style="border:0;background:transparent;cursor:pointer;">×</button>
+            </div>
+            <label>
+              <span>ERROR (Ignore Case)</span>
+              <input id="rule-error" type="checkbox" checked />
+            </label>
+            <label>
+              <span>INFO (Ignore Case)</span>
+              <input id="rule-info" type="checkbox" checked />
+            </label>
+            <label>
+              <span>WARN / DEBUG</span>
+              <input id="rule-warn" type="checkbox" checked />
+            </label>
+          </div>
+        </div>
+
+        <div id="app-workspace" class="app-workspace">
+          <div id="app-tabs" class="app-tabs"></div>
+
+          <div id="app-content-area" class="app-workspace">
+            <div class="log-grid">
+              <div id="gutter-col" class="gutter-col mono no-native-scroll"></div>
+              <div id="text-col" class="text-col mono no-native-scroll"></div>
+
+              <div id="v-scroll-track" class="v-scroll-track">
+                <button id="vs-up" type="button" class="scroll-arrow-v" aria-label="Scroll up">
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><polygon points="5,2 9,8 1,8"/></svg>
+                </button>
+                <div id="vs-well" class="scroll-well-v">
+                  <div id="vs-thumb" class="scroll-thumb-v"></div>
+                </div>
+                <button id="vs-down" type="button" class="scroll-arrow-v" aria-label="Scroll down">
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><polygon points="1,2 9,2 5,8"/></svg>
+                </button>
+              </div>
+
+              <div id="h-scroll-track" class="h-scroll-track">
+                <button id="hs-left" type="button" class="scroll-arrow-h" aria-label="Scroll left">
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><polygon points="2,5 8,1 8,9"/></svg>
+                </button>
+                <div id="hs-well" class="scroll-well-h">
+                  <div id="hs-thumb" class="scroll-thumb-h"></div>
+                </div>
+                <button id="hs-right" type="button" class="scroll-arrow-h" aria-label="Scroll right">
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><polygon points="2,1 8,5 2,9"/></svg>
+                </button>
+              </div>
+
+              <div id="scroll-corner" class="scroll-corner"></div>
+            </div>
+
+            <div id="app-searchbar" class="app-searchbar">
+              <span>Find:</span>
+              <input id="search-input" type="text" class="sb-input" />
+              <button id="sb-prev" type="button" class="sb-btn">Prev</button>
+              <button id="sb-next" type="button" class="sb-btn">Next</button>
+
+              <label class="sb-check" title="Case Sensitive">
+                <input id="opt-case" type="checkbox" />
+                <span>Aa</span>
+              </label>
+              <label class="sb-check" title="Use Regex">
+                <input id="opt-regex" type="checkbox" />
+                <span>.*</span>
+              </label>
+              <label class="sb-check" title="Filter lines">
+                <input id="opt-filter" type="checkbox" />
+                <span>Filter</span>
+              </label>
+
+              <span id="match-status" class="match-status"></span>
+
+              <button id="sb-close" type="button" class="sb-btn" title="Close Find Bar (Esc)">×</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="presets-row">
+        <span data-i18n="quickFilter">Quick presets:</span>
+        <button type="button" class="preset-chip mono quick-query" data-query="ERROR" data-regex="false" data-filter="false">Find: ERROR</button>
+        <button type="button" class="preset-chip mono quick-query" data-query="ERROR|WARN" data-regex="true" data-filter="true">Filter: ERROR|WARN</button>
+        <button type="button" class="preset-chip mono quick-query" data-query="latency=\d+ms" data-regex="true" data-filter="false">Regex: latency=\d+ms</button>
+        <button type="button" class="preset-chip mono quick-query" data-query="" data-regex="false" data-filter="false" data-i18n="clearFilterPreset">Clear filter</button>
+      </div>
+    </section>
+
+    <!-- 9 Built-in Themes -->
+    <section id="themes">
+      <div class="section-head">
+        <div>
+          <h2 data-i18n="themesHeading">9 Built-in Themes + Windows DWM Chrome</h2>
+          <p data-i18n="themesSub">Click any palette below to preview it directly inside the simulator above.</p>
+        </div>
+      </div>
+
+      <div id="theme-swatches" class="grid-3"></div>
+    </section>
+
+    <!-- Features -->
+    <section id="features">
+      <div class="section-head">
+        <div>
+          <h2 data-i18n="featuresHeading">Key Features</h2>
+          <p data-i18n="featuresSub">Inspired by classic BareTail, refined for modern Windows workflows.</p>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <article class="feature-card">
+          <h3 data-i18n="feat1Title">Fast Incremental Tailing</h3>
+          <p data-i18n="feat1Body">Monitors growing logs from byte offset (reading the last 512 KB on initial open), detects rotation/truncation, and enforces a configurable buffer cap (default 50,000 lines).</p>
+        </article>
+        <article class="feature-card">
+          <h3 data-i18n="feat2Title">Live Search &amp; Filtering</h3>
+          <p data-i18n="feat2Body">Find (Ctrl+F) or filter (Ctrl+Shift+F) with Case Sensitive (Aa) and Regex (.*) toggles while preserving original line numbers.</p>
+        </article>
+        <article class="feature-card">
+          <h3 data-i18n="feat3Title">Ordered Highlight Rules</h3>
+          <p data-i18n="feat3Body">Custom foreground and background colors, Ignore Case, Invert Match, and live Regex validation with built-in ERROR and INFO defaults.</p>
+        </article>
+        <article class="feature-card">
+          <h3 data-i18n="feat4Title">Multi-Tab Monitoring</h3>
+          <p data-i18n="feat4Body">Per-tab status dots (unchanged, changed, error), context menus, top/bottom tab strip placement, and quick switching (Ctrl+Tab, Ctrl+1–9).</p>
+        </article>
+        <article class="feature-card">
+          <h3 data-i18n="feat5Title">Native Windows Integration</h3>
+          <p data-i18n="feat5Body">Native WM_DROPFILES drag-and-drop, CF_HDROP real-file clipboard copy, always-on-top, and vertical window tiling presets.</p>
+        </article>
+        <article class="feature-card">
+          <h3 data-i18n="feat6Title">Encoding &amp; Release Updates</h3>
+          <p data-i18n="feat6Body">Per-tab UTF-8 (with cp1252 fallback), ANSI, and ASCII decoding, JSON or Windows Registry preferences, and GitHub Releases update checker.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Shortcuts & CLI -->
+    <section id="shortcuts" class="grid-2">
+      <div class="panel-card">
+        <h2 data-i18n="shortcutsHeading">Essential Shortcuts</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="colKey">Shortcut</th>
+                <th data-i18n="colAction">Action</th>
+              </tr>
+            </thead>
+            <tbody id="shortcuts-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <h2 data-i18n="cliHeading">Command-Line Interface (CLI)</h2>
+        <p style="margin:0;font-size:12px;color:var(--muted);" data-i18n="cliSub">Open multiple logs, load custom configs, or tile instances vertically at startup.</p>
+        <div id="cli-list" class="cli-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p style="margin:0;" data-i18n="footerLeft">PulseTail — Open-source Python &amp; Tkinter log viewer for Windows.</p>
+      <div class="footer-links">
+        <a href="https://github.com/ultronxcore-art/pulsetail/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/ultronxcore-art/pulsetail" target="_blank" rel="noopener noreferrer" data-i18n="footerRepo">GitHub Repository</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>
