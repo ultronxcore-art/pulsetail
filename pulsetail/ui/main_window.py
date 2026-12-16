@@ -514,6 +514,8 @@ class MainWindow:
         self.root.bind("<Control-ISO_Left_Tab>", _handle(lambda: self._cycle_tab(-1)))
         self.root.bind("<Control-Shift-Prior>", _handle(lambda: self._move_active_tab(-1)))
         self.root.bind("<Control-Shift-Next>", _handle(lambda: self._move_active_tab(1)))
+        self.root.bind("<Control-Shift-Left>", _handle(lambda: self._move_active_tab(-1)))
+        self.root.bind("<Control-Shift-Right>", _handle(lambda: self._move_active_tab(1)))
         for n in range(1, 10):
             self.root.bind(
                 f"<Control-Key-{n}>",

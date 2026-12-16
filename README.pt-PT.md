@@ -26,7 +26,7 @@ Um visualizador de ficheiros de log em tempo real, leve e com múltiplos separad
 | `Ctrl+O` | Abrir ficheiro(s) de log |
 | `Ctrl+W` | Fechar separador ativo |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Alternar para o separador seguinte / anterior |
-| `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` | Mover separador ativo para a esquerda / direita |
+| `Ctrl+Shift+Left` / `Ctrl+Shift+Right` | Mover separador ativo para a esquerda / direita (também `Ctrl+Shift+PageUp` / `PageDown`) |
 | `Ctrl+1` – `Ctrl+9` | Saltar para o separador 1–9 |
 | `Ctrl+F` | Abrir barra de pesquisa (`Find`) |
 | `Ctrl+Shift+F` | Abrir barra de filtragem (`Filter`) |
