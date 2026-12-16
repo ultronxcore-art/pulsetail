@@ -46,6 +46,10 @@ class MainWindow:
 
         self.tabs: List[LogViewerTab] = []
         self.active_index: int = -1
+        self._tab_pills: List[tk.Frame] = []
+        self._drag_tab_index: Optional[int] = None
+        self._drag_start_x: int = 0
+        self._dragging_tab: bool = False
         self._poll_job: Optional[str] = None
         self._drop_job: Optional[str] = None
         self._startup_update_job: Optional[str] = None
@@ -508,6 +512,8 @@ class MainWindow:
         self.root.bind("<Control-Tab>", _handle(lambda: self._cycle_tab(1)))
         self.root.bind("<Control-Shift-Tab>", _handle(lambda: self._cycle_tab(-1)))
         self.root.bind("<Control-ISO_Left_Tab>", _handle(lambda: self._cycle_tab(-1)))
+        self.root.bind("<Control-Shift-Prior>", _handle(lambda: self._move_active_tab(-1)))
+        self.root.bind("<Control-Shift-Next>", _handle(lambda: self._move_active_tab(1)))
         for n in range(1, 10):
             self.root.bind(
                 f"<Control-Key-{n}>",
@@ -570,6 +576,13 @@ class MainWindow:
     def select_tab(self, index: int) -> None:
         if not (0 <= index < len(self.tabs)):
             return
+        self._activate_tab_content(index)
+        self._render_tab_strip()
+        self._sync_controls_from_active()
+
+    def _activate_tab_content(self, index: int) -> None:
+        if not (0 <= index < len(self.tabs)):
+            return
         self._cancel_status_flash()
         if 0 <= self.active_index < len(self.tabs):
             self.tabs[self.active_index].pack_forget()
@@ -579,8 +592,30 @@ class MainWindow:
         # Clear "changed" indicator once viewed.
         if active.status == FileStatus.CHANGED:
             active.status = FileStatus.UNCHANGED
-        self._render_tab_strip()
-        self._sync_controls_from_active()
+
+    def move_tab(self, from_index: int, to_index: int, rerender: bool = True) -> bool:
+        if not (0 <= from_index < len(self.tabs) and 0 <= to_index < len(self.tabs)):
+            return False
+        if from_index == to_index:
+            return False
+        tab = self.tabs.pop(from_index)
+        self.tabs.insert(to_index, tab)
+        if self.active_index == from_index:
+            self.active_index = to_index
+        elif from_index < self.active_index <= to_index:
+            self.active_index -= 1
+        elif to_index <= self.active_index < from_index:
+            self.active_index += 1
+        if rerender:
+            self._render_tab_strip()
+        return True
+
+    def _move_active_tab(self, delta: int) -> None:
+        if self.active_index < 0:
+            return
+        target = self.active_index + delta
+        if 0 <= target < len(self.tabs):
+            self.move_tab(self.active_index, target)
 
     def close_tab(self, index: int) -> None:
         if not (0 <= index < len(self.tabs)):
@@ -629,6 +664,7 @@ class MainWindow:
     def _render_tab_strip(self) -> None:
         for child in self.tab_strip.winfo_children():
             child.destroy()
+        self._tab_pills = []
 
         self.tab_strip.configure(bg=self.palette.bg_surface)
         for idx, tab in enumerate(self.tabs):
@@ -648,6 +684,7 @@ class MainWindow:
                 highlightbackground=tab_border,
             )
             pill.pack(side=tk.LEFT, padx=(3, 0), pady=(3, 3))
+            self._tab_pills.append(pill)
 
             dot_color = self._status_color(tab.status)
             dot = tk.Label(pill, text="●", fg=dot_color, bg=bg, font=("Segoe UI", 8))
@@ -675,9 +712,75 @@ class MainWindow:
             close_lbl.pack(side=tk.LEFT, padx=(4, 0))
 
             for widget in (pill, dot, lbl):
-                widget.bind("<Button-1>", lambda _e, i=idx: self.select_tab(i))
+                widget.bind("<ButtonPress-1>", lambda e, i=idx: self._on_tab_press(e, i))
+                widget.bind("<B1-Motion>", self._on_tab_drag)
+                widget.bind("<ButtonRelease-1>", self._on_tab_release)
                 widget.bind("<Button-3>", lambda e, i=idx: self._show_tab_context_menu(e, i))
             close_lbl.bind("<Button-1>", lambda _e, i=idx: self.close_tab(i))
+
+    def _refresh_tab_pill_styles(self) -> None:
+        for idx, (pill, tab) in enumerate(zip(self._tab_pills, self.tabs)):
+            is_active = idx == self.active_index
+            bg = self.palette.bg_elevated if is_active else self.palette.bg_surface
+            tab_border = (
+                self.palette.accent
+                if is_active and self.palette.name != "light"
+                else self.palette.border
+            )
+            pill.configure(bg=bg, highlightbackground=tab_border)
+            children = pill.winfo_children()
+            if len(children) >= 3:
+                dot, lbl, close_lbl = children[0], children[1], children[2]
+                dot.configure(fg=self._status_color(tab.status), bg=bg)
+                lbl.configure(
+                    fg=self.palette.fg_primary if is_active else self.palette.fg_muted,
+                    bg=bg,
+                    font=("Segoe UI", 9, "bold" if is_active else "normal"),
+                )
+                close_lbl.configure(bg=bg)
+
+    def _on_tab_press(self, event: tk.Event, index: int) -> None:
+        self._drag_tab_index = index
+        self._drag_start_x = event.x_root
+        self._dragging_tab = False
+        if index != self.active_index:
+            self._activate_tab_content(index)
+            self._refresh_tab_pill_styles()
+            self._sync_controls_from_active()
+
+    def _on_tab_drag(self, event: tk.Event) -> None:
+        if self._drag_tab_index is None or len(self.tabs) < 2:
+            return
+        if not self._dragging_tab:
+            if abs(event.x_root - self._drag_start_x) < 6:
+                return
+            self._dragging_tab = True
+            self.tab_strip.configure(cursor="fleur")
+        curr = self._drag_tab_index
+        target = sum(
+            1
+            for idx, pill in enumerate(self._tab_pills)
+            if idx != curr and event.x_root > pill.winfo_rootx() + (pill.winfo_width() / 2)
+        )
+        if target != curr:
+            self.move_tab(curr, target, rerender=False)
+            pill = self._tab_pills.pop(curr)
+            self._tab_pills.insert(target, pill)
+            for p in self._tab_pills:
+                p.pack_forget()
+            for p in self._tab_pills:
+                p.pack(side=tk.LEFT, padx=(3, 0), pady=(3, 3))
+            self._drag_tab_index = target
+
+    def _on_tab_release(self, _event: tk.Event) -> None:
+        if self._drag_tab_index is None:
+            return
+        was_dragging = self._dragging_tab
+        self._drag_tab_index = None
+        self._dragging_tab = False
+        self.tab_strip.configure(cursor="")
+        if was_dragging:
+            self._render_tab_strip()
 
     def _show_tab_context_menu(self, event: tk.Event, index: int) -> None:
         self.select_tab(index)
@@ -701,6 +804,17 @@ class MainWindow:
         menu.add_command(
             label="Open Containing Folder",
             command=lambda: self._open_containing_folder(index),
+        )
+        menu.add_separator()
+        menu.add_command(
+            label="Move Left",
+            command=lambda: self.move_tab(index, index - 1),
+            state=tk.NORMAL if index > 0 else tk.DISABLED,
+        )
+        menu.add_command(
+            label="Move Right",
+            command=lambda: self.move_tab(index, index + 1),
+            state=tk.NORMAL if index < len(self.tabs) - 1 else tk.DISABLED,
         )
         menu.add_separator()
         menu.add_command(label="Close", command=lambda: self.close_tab(index))
