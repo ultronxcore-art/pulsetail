@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+from pathlib import Path
 import struct
 import sys
 import tempfile
@@ -45,7 +46,13 @@ from pulsetail.ui.theme import (
     resolve_highlight_colors,
 )
 from pulsetail.ui.win_clipboard import DROPFILES, build_dropfiles_payload, copy_file_to_clipboard
-from pulsetail.updater import UpdateInfo, is_newer_version, parse_release_payload, parse_version
+from pulsetail.updater import (
+    UpdateInfo,
+    build_windows_updater_script,
+    is_newer_version,
+    parse_release_payload,
+    parse_version,
+)
 
 
 class TestLogFileReader(unittest.TestCase):
@@ -610,6 +617,15 @@ class TestUpdater(unittest.TestCase):
         self.assertEqual(info.latest_version, "1.0.3")
         self.assertEqual(info.download_url, "https://example.com/PulseTail.exe")
         self.assertEqual(info.release_notes, "Release notes here")
+
+    def test_windows_updater_script_uses_filepath_for_start_process(self) -> None:
+        script = build_windows_updater_script(
+            Path(r"C:\Apps\PulseTail\PulseTail.exe"),
+            Path(r"C:\Temp\PulseTail_update_123.exe"),
+            123,
+        )
+        self.assertIn("Start-Process -FilePath $targetExe", script)
+        self.assertNotIn("Start-Process -LiteralPath", script)
 
 
 class TestHighlightingDialog(unittest.TestCase):

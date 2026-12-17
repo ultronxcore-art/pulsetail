@@ -308,7 +308,7 @@ def build_windows_updater_script(
             "    }",
             "}",
             "if ($moved -and (Test-Path -LiteralPath $targetExe)) {",
-            "    Start-Process -LiteralPath $targetExe",
+            "    Start-Process -FilePath $targetExe",
             "}",
             "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue",
             "",

@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -47,11 +49,31 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         shell: pwsh
         run: |
+          $prevTag = (git tag --sort=-v:refname | Where-Object { $_ -ne $env:TAG_NAME } | Select-Object -First 1)
+          $lines = @()
+          if ($prevTag) {
+            $commits = git log "$prevTag..$($env:TAG_NAME)" --no-merges --pretty=format:"- %s"
+            if ($commits) {
+              $lines += "## Changes"
+              $lines += $commits
+              $lines += ""
+            }
+            $lines += "**Full Changelog**: https://github.com/$($env:GITHUB_REPOSITORY)/compare/$prevTag...$($env:TAG_NAME)"
+          } else {
+            $commits = git log $env:TAG_NAME -n 20 --no-merges --pretty=format:"- %s"
+            if ($commits) {
+              $lines += "## Changes"
+              $lines += $commits
+            }
+          }
+          $notesFile = Join-Path $env:RUNNER_TEMP "release_notes.md"
+          Set-Content -Path $notesFile -Value ($lines -join "`n") -Encoding UTF8
           if (gh release view $env:TAG_NAME 2>$null) {
             gh release upload $env:TAG_NAME dist/PulseTail.exe --clobber
           } else {
-            gh release create $env:TAG_NAME dist/PulseTail.exe --title $env:TAG_NAME --generate-notes
+            gh release create $env:TAG_NAME dist/PulseTail.exe --title $env:TAG_NAME --notes-file $notesFile
           }
