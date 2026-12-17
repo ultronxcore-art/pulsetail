@@ -789,6 +789,16 @@ def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
             arrowcolor=[("active", palette.fg_primary), ("pressed", palette.accent_fg)],
         )
 
+    style.configure(
+        "Horizontal.TProgressbar",
+        troughcolor=palette.bg_surface,
+        background=palette.accent,
+        bordercolor=palette.border,
+        lightcolor=palette.accent,
+        darkcolor=palette.accent,
+        thickness=10,
+    )
+
     _refresh_combobox_popdowns(root, palette)
 
 
