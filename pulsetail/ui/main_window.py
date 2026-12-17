@@ -579,7 +579,10 @@ class MainWindow:
         if not (0 <= index < len(self.tabs)):
             return
         self._activate_tab_content(index)
-        self._render_tab_strip()
+        if len(self._tab_pills) == len(self.tabs):
+            self._refresh_tab_pill_styles()
+        else:
+            self._render_tab_strip()
         self._sync_controls_from_active()
 
     def _activate_tab_content(self, index: int) -> None:
@@ -602,6 +605,9 @@ class MainWindow:
             return False
         tab = self.tabs.pop(from_index)
         self.tabs.insert(to_index, tab)
+        if len(self._tab_pills) == len(self.tabs):
+            pill = self._tab_pills.pop(from_index)
+            self._tab_pills.insert(to_index, pill)
         if self.active_index == from_index:
             self.active_index = to_index
         elif from_index < self.active_index <= to_index:
@@ -609,7 +615,11 @@ class MainWindow:
         elif to_index <= self.active_index < from_index:
             self.active_index += 1
         if rerender:
-            self._render_tab_strip()
+            if len(self._tab_pills) == len(self.tabs):
+                self._repack_tab_pills()
+                self._refresh_tab_pill_styles()
+            else:
+                self._render_tab_strip()
         return True
 
     def _move_active_tab(self, delta: int) -> None:
@@ -714,11 +724,18 @@ class MainWindow:
             close_lbl.pack(side=tk.LEFT, padx=(4, 0))
 
             for widget in (pill, dot, lbl):
-                widget.bind("<ButtonPress-1>", lambda e, i=idx: self._on_tab_press(e, i))
+                widget.bind("<ButtonPress-1>", lambda e, p=pill: self._on_tab_press(e, self._tab_pills.index(p)))
                 widget.bind("<B1-Motion>", self._on_tab_drag)
                 widget.bind("<ButtonRelease-1>", self._on_tab_release)
-                widget.bind("<Button-3>", lambda e, i=idx: self._show_tab_context_menu(e, i))
-            close_lbl.bind("<Button-1>", lambda _e, i=idx: self.close_tab(i))
+                widget.bind("<Button-3>", lambda e, p=pill: self._show_tab_context_menu(e, self._tab_pills.index(p)))
+            close_lbl.bind("<Button-1>", lambda _e, p=pill: self.close_tab(self._tab_pills.index(p)))
+
+    def _repack_tab_pills(self) -> None:
+        for p in self._tab_pills:
+            p.pack_forget()
+        for p in self._tab_pills:
+            p.pack(side=tk.LEFT, padx=(3, 0), pady=(3, 3))
+        self.tab_strip.update_idletasks()
 
     def _refresh_tab_pill_styles(self) -> None:
         for idx, (pill, tab) in enumerate(zip(self._tab_pills, self.tabs)):
@@ -765,24 +782,15 @@ class MainWindow:
             if idx != curr and event.x_root > pill.winfo_rootx() + (pill.winfo_width() / 2)
         )
         if target != curr:
-            self.move_tab(curr, target, rerender=False)
-            pill = self._tab_pills.pop(curr)
-            self._tab_pills.insert(target, pill)
-            for p in self._tab_pills:
-                p.pack_forget()
-            for p in self._tab_pills:
-                p.pack(side=tk.LEFT, padx=(3, 0), pady=(3, 3))
+            self.move_tab(curr, target, rerender=True)
             self._drag_tab_index = target
 
     def _on_tab_release(self, _event: tk.Event) -> None:
         if self._drag_tab_index is None:
             return
-        was_dragging = self._dragging_tab
         self._drag_tab_index = None
         self._dragging_tab = False
         self.tab_strip.configure(cursor="")
-        if was_dragging:
-            self._render_tab_strip()
 
     def _show_tab_context_menu(self, event: tk.Event, index: int) -> None:
         self.select_tab(index)
@@ -978,7 +986,10 @@ class MainWindow:
                 if idx == self.active_index:
                     self._sync_controls_from_active()
         if needs_tab_refresh:
-            self._render_tab_strip()
+            if len(self._tab_pills) == len(self.tabs):
+                self._refresh_tab_pill_styles()
+            else:
+                self._render_tab_strip()
         self._schedule_poll()
 
     def _active_tab(self) -> Optional[LogViewerTab]:
