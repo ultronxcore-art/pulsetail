@@ -9,7 +9,7 @@ import threading
 import tkinter as tk
 from collections import deque
 from tkinter import filedialog, messagebox, ttk
-from typing import Callable, Deque, List, Optional, Tuple
+from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 from ..cli import CliOptions
 from ..highlighter import HighlightEngine
@@ -25,6 +25,8 @@ from .dialogs import (
     CliUsageDialog,
     HighlightingDialog,
     OptionsDialog,
+    QuickTabSwitcherDialog,
+    TabGroupDialog,
     UpdateDialog,
     UpdateStatusDialog,
 )
@@ -47,8 +49,15 @@ class MainWindow:
         self.tabs: List[LogViewerTab] = []
         self.active_index: int = -1
         self._tab_pills: List[tk.Frame] = []
+        self._visible_tab_indices: List[int] = []
+        self._tab_pill_widgets: List[Tuple[tk.Label, tk.Label, tk.Label]] = []
+        self._grp_btn_frame: Optional[tk.Frame] = None
+        self._group_pills: List[Tuple[str, tk.Frame]] = []
+        self._drop_target_group: Optional[str] = None
+        self._drag_ghost_win: Optional[tk.Toplevel] = None
         self._drag_tab_index: Optional[int] = None
         self._drag_start_x: int = 0
+        self._drag_start_y: int = 0
         self._dragging_tab: bool = False
         self._tab_anim_job: Optional[str] = None
         self._drag_widths: List[int] = []
@@ -70,6 +79,7 @@ class MainWindow:
         self._status_flash_job: Optional[str] = None
         self._active_popup_owner: Optional[tk.Widget] = None
         self._tab_context_menu: Optional[tk.Menu] = None
+        self._group_context_menu: Optional[tk.Menu] = None
         self._menu_popup = ThemedMenuPopup(
             self.root,
             self.palette,
@@ -235,6 +245,12 @@ class MainWindow:
             command=lambda: self._set_active_encoding("ascii"),
         )
         view_menu.add_cascade(label="Encoding", menu=enc_menu)
+        view_menu.add_separator()
+        view_menu.add_command(
+            label="Quick Switch Tab...",
+            accelerator="Ctrl+P",
+            command=self._open_quick_tab_switcher,
+        )
         view_menu.add_separator()
         view_menu.add_command(label="Reload", accelerator="F5", command=self._reload_active_tab)
         view_menu.add_command(label="Jump to Top", command=self._jump_top)
@@ -474,7 +490,8 @@ class MainWindow:
         self.workspace = ttk.Frame(self.root)
         self.workspace.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
-        # Tab strip
+        # Group filter strip & Tab strip
+        self.group_strip = tk.Frame(self.workspace, bg=self.palette.bg_surface, height=24)
         self.tab_strip = tk.Frame(self.workspace, bg=self.palette.bg_surface, height=24)
         self.content_area = ttk.Frame(self.workspace)
         self._pack_tab_strip()
@@ -482,12 +499,42 @@ class MainWindow:
         # Minimal neutral empty canvas when no file is open
         self.empty_frame = tk.Frame(self.content_area, bg=self.palette.bg_empty)
 
+    def _get_tab_group(self, tab: LogViewerTab) -> str:
+        return self.prefs.file_groups.get(tab.file_path, "")
+
+    def _should_show_group_strip(self) -> bool:
+        if not self.tabs:
+            return False
+        return bool(self.prefs.tab_groups or any(self._get_tab_group(t) for t in self.tabs))
+
+    def _compute_visible_tab_indices(self) -> List[int]:
+        active_group = self.prefs.active_tab_group
+        if not active_group:
+            return list(range(len(self.tabs)))
+        if active_group == "__ungrouped__":
+            return [i for i, t in enumerate(self.tabs) if not self._get_tab_group(t)]
+        matches = [i for i, t in enumerate(self.tabs) if self._get_tab_group(t) == active_group]
+        if not matches and active_group not in self.prefs.tab_groups:
+            self.prefs.active_tab_group = ""
+            return list(range(len(self.tabs)))
+        return matches
+
     def _pack_tab_strip(self) -> None:
+        self.group_strip.pack_forget()
         self.tab_strip.pack_forget()
         self.content_area.pack_forget()
         side = tk.BOTTOM if self.prefs.tab_position == "bottom" else tk.TOP
-        if self._should_show_tabs():
-            self.tab_strip.pack(side=side, fill=tk.X)
+        show_groups = self._should_show_group_strip()
+        if side == tk.TOP:
+            if show_groups:
+                self.group_strip.pack(side=side, fill=tk.X)
+            if self._should_show_tabs():
+                self.tab_strip.pack(side=side, fill=tk.X)
+        else:
+            if self._should_show_tabs():
+                self.tab_strip.pack(side=side, fill=tk.X)
+            if show_groups:
+                self.group_strip.pack(side=side, fill=tk.X)
         self.content_area.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
     def _should_show_tabs(self) -> bool:
@@ -519,6 +566,8 @@ class MainWindow:
         self.root.bind("<Control-l>", _handle(self._clear_active_view))
         self.root.bind("<Control-L>", _handle(self._clear_active_view))
         self.root.bind("<F5>", _handle(self._reload_active_tab))
+        self.root.bind("<Control-p>", _handle(self._open_quick_tab_switcher))
+        self.root.bind("<Control-P>", _handle(self._open_quick_tab_switcher))
         self.root.bind("<Control-Tab>", _handle(lambda: self._cycle_tab(1)))
         self.root.bind("<Control-Shift-Tab>", _handle(lambda: self._cycle_tab(-1)))
         self.root.bind("<Control-ISO_Left_Tab>", _handle(lambda: self._cycle_tab(-1)))
@@ -578,6 +627,8 @@ class MainWindow:
             tab.reader.set_encoding(resolved_encoding)
         tab.poll_and_update()
         self.tabs.append(tab)
+        if activate and self.prefs.active_tab_group and self._get_tab_group(tab) != self.prefs.active_tab_group:
+            self.prefs.active_tab_group = ""
         self._record_recent_file(abs_path)
         self._pack_tab_strip()
         self._render_tab_strip()
@@ -599,10 +650,11 @@ class MainWindow:
         # Clear "changed" indicator once viewed.
         if active.status == FileStatus.CHANGED:
             active.status = FileStatus.UNCHANGED
-        if len(self._tab_pills) == len(self.tabs):
-            if 0 <= prev_index < len(self._tab_pills) and prev_index != index:
-                self._style_tab_pill(prev_index, state="normal")
-            self._style_tab_pill(index, state="normal")
+        if len(self._tab_pills) == len(self._visible_tab_indices):
+            if 0 <= prev_index < len(self.tabs) and prev_index != index and prev_index in self._visible_tab_indices:
+                self._style_tab_pill(self._visible_tab_indices.index(prev_index), state="normal")
+            if index in self._visible_tab_indices:
+                self._style_tab_pill(self._visible_tab_indices.index(index), state="normal")
             self._refresh_tab_dots()
         else:
             self._render_tab_strip()
@@ -676,18 +728,194 @@ class MainWindow:
         self._refresh_empty_state()
         self._sync_controls_from_active()
 
+    def _render_group_strip(self) -> None:
+        self._group_pills = []
+        self._drop_target_group = None
+        for child in self.group_strip.winfo_children():
+            child.destroy()
+        if not self._should_show_group_strip():
+            return
+        self.group_strip.configure(bg=self.palette.bg_surface)
+
+        counts: Dict[str, int] = {}
+        ungrouped_count = 0
+        for tab in self.tabs:
+            grp = self._get_tab_group(tab)
+            if grp:
+                counts[grp] = counts.get(grp, 0) + 1
+            else:
+                ungrouped_count += 1
+
+        all_groups = sorted(
+            set(self.prefs.tab_groups.keys()) | set(counts.keys()),
+            key=str.casefold,
+        )
+
+        def _make_filter_pill(key: str, label: str, dot_color: Optional[str] = None, allow_menu: bool = False) -> None:
+            is_sel = self.prefs.active_tab_group == key
+            bg = self.palette.bg_elevated if is_sel else self.palette.bg_surface
+            border = self.palette.accent if is_sel else self.palette.border
+            fg = self.palette.fg_primary if is_sel else self.palette.fg_muted
+            pill = tk.Frame(
+                self.group_strip,
+                bg=bg,
+                padx=6,
+                pady=1,
+                highlightthickness=1,
+                highlightbackground=border,
+                cursor="hand2",
+            )
+            pill.pack(side=tk.LEFT, padx=(3, 0), pady=(3, 1))
+            if key:
+                self._group_pills.append((key, pill))
+            widgets: List[tk.Widget] = [pill]
+            if dot_color:
+                dot = tk.Label(pill, text="●", fg=dot_color, bg=bg, font=("Segoe UI", 8), cursor="hand2")
+                dot.pack(side=tk.LEFT, padx=(0, 3))
+                widgets.append(dot)
+            lbl = tk.Label(
+                pill,
+                text=label,
+                fg=fg,
+                bg=bg,
+                font=("Segoe UI", 8, "bold" if is_sel else "normal"),
+                cursor="hand2",
+            )
+            lbl.pack(side=tk.LEFT)
+            widgets.append(lbl)
+            for w in widgets:
+                w.bind("<Button-1>", lambda _e, k=key: self._set_active_group_filter(k))
+                if allow_menu:
+                    w.bind("<Button-3>", lambda e, g=key: self._show_group_context_menu(e, g))
+
+        _make_filter_pill("", f"All ({len(self.tabs)})")
+        for grp in all_groups:
+            cnt = counts.get(grp, 0)
+            color = self.prefs.tab_groups.get(grp, self.palette.accent)
+            _make_filter_pill(grp, f"{grp} ({cnt})", dot_color=color, allow_menu=True)
+        if ungrouped_count > 0 and counts:
+            _make_filter_pill("__ungrouped__", f"Ungrouped ({ungrouped_count})")
+
+        add_btn = tk.Label(
+            self.group_strip,
+            text="+ Group",
+            fg=self.palette.fg_muted,
+            bg=self.palette.bg_surface,
+            font=("Segoe UI", 8),
+            padx=6,
+            pady=2,
+            cursor="hand2",
+        )
+        add_btn.pack(side=tk.LEFT, padx=(4, 0), pady=(2, 0))
+        add_btn.bind("<Button-1>", lambda _e: self._open_new_group_dialog(index=self.active_index if self.active_index >= 0 else None))
+
+    def _set_active_group_filter(self, group_key: str) -> None:
+        self.prefs.active_tab_group = group_key
+        visible = self._compute_visible_tab_indices()
+        if visible and self.active_index not in visible:
+            self.select_tab(visible[0])
+        self._pack_tab_strip()
+        self._render_tab_strip()
+
+    def _assign_tab_group(self, index: int, group_name: str) -> None:
+        if not (0 <= index < len(self.tabs)):
+            return
+        path = self.tabs[index].file_path
+        if group_name:
+            self.prefs.file_groups[path] = group_name
+        else:
+            self.prefs.file_groups.pop(path, None)
+        self._pack_tab_strip()
+        self._render_tab_strip()
+
+    def _open_new_group_dialog(self, index: Optional[int] = None, edit_group: str = "") -> None:
+        initial_color = self.prefs.tab_groups.get(edit_group, "") if edit_group else ""
+        dlg = TabGroupDialog(
+            self.root,
+            self.palette,
+            self.prefs.tab_groups,
+            initial_name=edit_group,
+            initial_color=initial_color,
+        )
+        self.root.wait_window(dlg)
+        if not dlg.result:
+            return
+        new_name, new_color = dlg.result
+        if edit_group and edit_group != new_name:
+            self.prefs.tab_groups.pop(edit_group, None)
+            for p, g in list(self.prefs.file_groups.items()):
+                if g == edit_group:
+                    self.prefs.file_groups[p] = new_name
+            if self.prefs.active_tab_group == edit_group:
+                self.prefs.active_tab_group = new_name
+        self.prefs.tab_groups[new_name] = new_color
+        if index is not None and 0 <= index < len(self.tabs):
+            self.prefs.file_groups[self.tabs[index].file_path] = new_name
+        self._pack_tab_strip()
+        self._render_tab_strip()
+
+    def _delete_group(self, group_name: str) -> None:
+        self.prefs.tab_groups.pop(group_name, None)
+        for p, g in list(self.prefs.file_groups.items()):
+            if g == group_name:
+                del self.prefs.file_groups[p]
+        if self.prefs.active_tab_group == group_name:
+            self.prefs.active_tab_group = ""
+        self._pack_tab_strip()
+        self._render_tab_strip()
+
+    def _close_group_tabs(self, group_name: str) -> None:
+        indices = [i for i, t in enumerate(self.tabs) if self._get_tab_group(t) == group_name]
+        for idx in reversed(indices):
+            self.close_tab(idx)
+
+    def _show_group_context_menu(self, event: tk.Event, group_name: str) -> None:
+        if self._group_context_menu is not None:
+            try:
+                self._group_context_menu.destroy()
+            except tk.TclError:
+                pass
+        menu = tk.Menu(self.root, tearoff=0)
+        self._group_context_menu = menu
+        menu.add_command(
+            label="Edit Group...",
+            command=lambda: self._open_new_group_dialog(edit_group=group_name),
+        )
+        menu.add_command(
+            label="Close Tabs in Group",
+            command=lambda: self._close_group_tabs(group_name),
+        )
+        menu.add_separator()
+        menu.add_command(
+            label="Delete Group",
+            command=lambda: self._delete_group(group_name),
+        )
+        if self.palette.name == "light":
+            apply_menu_theme(menu, self.palette)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
     def _render_tab_strip(self) -> None:
         self._cancel_tab_animation()
         self._hide_tab_tooltip()
         self._hovered_tab_index = None
+        self._render_group_strip()
         self.tab_strip.pack_propagate(True)
         for child in self.tab_strip.winfo_children():
             child.destroy()
         self._tab_pills = []
         self._tab_dots: List[tk.Label] = []
+        self._tab_pill_widgets = []
+        self._grp_btn_frame = None
+        self._visible_tab_indices = self._compute_visible_tab_indices()
 
         self.tab_strip.configure(bg=self.palette.bg_surface)
-        for idx, tab in enumerate(self.tabs):
+        if self.tabs:
+            self._build_fixed_group_button()
+        for idx in self._visible_tab_indices:
+            tab = self.tabs[idx]
             is_active = idx == self.active_index
             bg = self.palette.bg_elevated if is_active else self.palette.bg_surface
             tab_border = (
@@ -705,6 +933,14 @@ class MainWindow:
             )
             pill.pack(side=tk.LEFT, padx=(3, 0), pady=(3, 3))
             self._tab_pills.append(pill)
+
+            group_name = self._get_tab_group(tab)
+            group_widgets: List[tk.Widget] = []
+            if group_name:
+                group_color = self.prefs.tab_groups.get(group_name, self.palette.accent)
+                stripe = tk.Frame(pill, bg=group_color, width=3)
+                stripe.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 4))
+                group_widgets.append(stripe)
 
             dot_color = self._status_color(tab.status)
             dot = tk.Label(pill, text="●", fg=dot_color, bg=bg, font=("Segoe UI", 8))
@@ -731,13 +967,14 @@ class MainWindow:
                 padx=3,
             )
             close_lbl.pack(side=tk.LEFT, padx=(4, 0))
+            self._tab_pill_widgets.append((dot, lbl, close_lbl))
 
-            for widget in (pill, dot, lbl):
+            for widget in (pill, dot, lbl, *group_widgets):
                 widget.bind("<ButtonPress-1>", lambda e, p=pill: self._on_tab_press(e, self._tab_pills.index(p)))
                 widget.bind("<B1-Motion>", self._on_tab_drag)
                 widget.bind("<ButtonRelease-1>", self._on_tab_release)
-                widget.bind("<Button-3>", lambda e, p=pill: self._show_tab_context_menu(e, self._tab_pills.index(p)))
-            for widget in (pill, dot, lbl, close_lbl):
+                widget.bind("<Button-3>", lambda e, p=pill: self._show_tab_context_menu(e, self._visible_tab_indices[self._tab_pills.index(p)]))
+            for widget in (pill, dot, lbl, close_lbl, *group_widgets):
                 widget.bind("<Button-2>", lambda _e, p=pill: self._close_tab_by_pill(p))
                 widget.bind("<Enter>", lambda _e, p=pill: self._on_tab_enter(p))
                 widget.bind("<Leave>", lambda _e, p=pill: self._on_tab_leave(p))
@@ -745,10 +982,103 @@ class MainWindow:
             close_lbl.bind("<Enter>", lambda _e, c=close_lbl: self._on_close_enter(c), add="+")
             close_lbl.bind("<Leave>", lambda _e, p=pill, c=close_lbl: self._on_close_leave(p, c), add="+")
 
+    def _build_fixed_group_button(self) -> None:
+        """Render a fixed Chrome-style 2x2 Tab Groups icon button on the left of tab_strip."""
+        btn = tk.Frame(
+            self.tab_strip,
+            bg=self.palette.bg_surface,
+            padx=5,
+            pady=3,
+            highlightthickness=1,
+            highlightbackground=self.palette.border,
+            cursor="hand2",
+        )
+        btn.pack(side=tk.LEFT, padx=(4, 2), pady=(3, 3))
+        self._grp_btn_frame = btn
+
+        canvas = tk.Canvas(
+            btn,
+            width=14,
+            height=14,
+            bg=self.palette.bg_surface,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        )
+        canvas.pack()
+        # 2x2 colored squares matching Chrome's Tab Groups icon
+        squares = (
+            (1, 1, 6, 6, "#3B82F6"),
+            (8, 1, 13, 6, "#10B981"),
+            (1, 8, 6, 13, "#F59E0B"),
+            (8, 8, 13, 13, "#8B5CF6"),
+        )
+        for x1, y1, x2, y2, color in squares:
+            canvas.create_rectangle(x1, y1, x2, y2, fill=color, outline="")
+
+        def _on_click(_e: tk.Event) -> None:
+            self._hide_tab_tooltip()
+            self._open_new_group_dialog(
+                index=self.active_index if self.active_index >= 0 else None
+            )
+
+        def _on_enter(_e: tk.Event) -> None:
+            btn.configure(bg=self.palette.bg_elevated, highlightbackground=self.palette.accent)
+            canvas.configure(bg=self.palette.bg_elevated)
+            self._hide_tab_tooltip()
+            self._tab_tooltip_job = self.root.after(
+                350,
+                lambda: self._show_tooltip_at(btn, "Create or assign tab group"),
+            )
+
+        def _on_leave(_e: tk.Event) -> None:
+            btn.configure(bg=self.palette.bg_surface, highlightbackground=self.palette.border)
+            canvas.configure(bg=self.palette.bg_surface)
+            self._hide_tab_tooltip()
+
+        for w in (btn, canvas):
+            w.bind("<Button-1>", _on_click)
+            w.bind("<Enter>", _on_enter)
+            w.bind("<Leave>", _on_leave)
+
+    def _show_tooltip_at(self, widget: tk.Widget, text: str) -> None:
+        self._tab_tooltip_job = None
+        if not widget.winfo_exists() or not text:
+            return
+        self._hide_tab_tooltip()
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        try:
+            win.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        frame = tk.Frame(
+            win,
+            bg=self.palette.bg_elevated,
+            highlightthickness=1,
+            highlightbackground=self.palette.border,
+            padx=8,
+            pady=4,
+        )
+        frame.pack()
+        tk.Label(
+            frame,
+            text=text,
+            bg=self.palette.bg_elevated,
+            fg=self.palette.fg_primary,
+            font=("Segoe UI", 8),
+        ).pack()
+        x = widget.winfo_rootx()
+        y = widget.winfo_rooty() + widget.winfo_height() + 4
+        win.geometry(f"+{x}+{y}")
+        self._tab_tooltip_win = win
+
     def _close_tab_by_pill(self, pill: tk.Frame) -> None:
         self._hide_tab_tooltip()
         if pill in self._tab_pills:
-            self.close_tab(self._tab_pills.index(pill))
+            pill_idx = self._tab_pills.index(pill)
+            if 0 <= pill_idx < len(self._visible_tab_indices):
+                self.close_tab(self._visible_tab_indices[pill_idx])
 
     def _cancel_tab_leave(self) -> None:
         if self._tab_leave_job is not None:
@@ -778,10 +1108,16 @@ class MainWindow:
             return
         if pill not in self._tab_pills or not pill.winfo_exists():
             return
-        idx = self._tab_pills.index(pill)
+        pill_idx = self._tab_pills.index(pill)
+        if not (0 <= pill_idx < len(self._visible_tab_indices)):
+            return
+        idx = self._visible_tab_indices[pill_idx]
         if not (0 <= idx < len(self.tabs)):
             return
+        group_name = self._get_tab_group(self.tabs[idx])
         full_path = self.tabs[idx].file_path
+        if group_name:
+            full_path = f"[{group_name}]  {full_path}"
         if not full_path:
             return
         self._hide_tab_tooltip()
@@ -854,10 +1190,11 @@ class MainWindow:
 
     def _style_tab_pill(self, index: int, state: str = "normal") -> None:
         """Update visual styling and cursor of a tab pill for normal, hover, pressed, or dragging state."""
-        if not (0 <= index < len(self._tab_pills)):
+        if not (0 <= index < len(self._tab_pills) and index < len(self._visible_tab_indices)):
             return
         pill = self._tab_pills[index]
-        is_active = index == self.active_index
+        tab_idx = self._visible_tab_indices[index]
+        is_active = tab_idx == self.active_index
         if state in ("pressed", "dragging"):
             bg = self.palette.selection_bg
             border = self.palette.accent
@@ -879,18 +1216,15 @@ class MainWindow:
             cursor = ""
 
         pill.configure(bg=bg, highlightbackground=border, cursor=cursor)
-        children = pill.winfo_children()
-        # children order: dot (0), lbl (1), close_lbl (2)
-        if len(children) >= 1:
-            children[0].configure(bg=bg, cursor=cursor)
-        if len(children) >= 2:
+        if index < len(self._tab_pill_widgets):
+            dot, lbl, close_lbl = self._tab_pill_widgets[index]
+            dot.configure(bg=bg, cursor=cursor)
             lbl_cursor = cursor if state == "dragging" else "hand2"
             lbl_font = ("Segoe UI", 9, "bold" if is_active else "normal")
-            children[1].configure(bg=bg, fg=fg, cursor=lbl_cursor, font=lbl_font)
-        if len(children) >= 3:
+            lbl.configure(bg=bg, fg=fg, cursor=lbl_cursor, font=lbl_font)
             close_cursor = cursor if state == "dragging" else "hand2"
             close_fg = fg if state in ("pressed", "dragging") else self.palette.fg_muted
-            children[2].configure(bg=bg, fg=close_fg, cursor=close_cursor)
+            close_lbl.configure(bg=bg, fg=close_fg, cursor=close_cursor)
 
     def _cancel_tab_animation(self) -> None:
         if self._tab_anim_job is not None:
@@ -900,9 +1234,14 @@ class MainWindow:
                 pass
             self._tab_anim_job = None
 
+    def _tab_strip_left_offset(self) -> float:
+        if self._grp_btn_frame is not None and self._grp_btn_frame.winfo_exists():
+            return float(self._grp_btn_frame.winfo_x() + self._grp_btn_frame.winfo_width() + 5)
+        return 3.0
+
     @staticmethod
-    def _compute_tab_slot_xs(widths: List[int], gap: int = 3) -> List[float]:
-        x = float(gap)
+    def _compute_tab_slot_xs(widths: List[int], gap: int = 3, start_x: float = 3.0) -> List[float]:
+        x = float(start_x)
         slots: List[float] = []
         for w in widths:
             slots.append(x)
@@ -949,21 +1288,93 @@ class MainWindow:
             if on_done is not None:
                 on_done()
 
+    def _find_group_drop_target(self, x_root: int, y_root: int) -> Optional[str]:
+        for key, pill in self._group_pills:
+            if not pill.winfo_exists():
+                continue
+            px = pill.winfo_rootx()
+            py = pill.winfo_rooty()
+            pw = pill.winfo_width()
+            ph = pill.winfo_height()
+            if px <= x_root <= px + pw and py <= y_root <= py + ph:
+                return key
+        return None
+
+    def _highlight_group_drop_target(self, target_key: Optional[str]) -> None:
+        if target_key == self._drop_target_group:
+            return
+        self._drop_target_group = target_key
+        for key, pill in self._group_pills:
+            if not pill.winfo_exists():
+                continue
+            is_target = key == target_key
+            is_sel = self.prefs.active_tab_group == key
+            border = self.palette.accent if (is_target or is_sel) else self.palette.border
+            pill.configure(
+                highlightbackground=border,
+                highlightthickness=2 if is_target else 1,
+            )
+
+    def _show_drag_ghost(self, tab_idx: int, x_root: int, y_root: int) -> None:
+        if self._drag_ghost_win is None or not self._drag_ghost_win.winfo_exists():
+            if not (0 <= tab_idx < len(self.tabs)):
+                return
+            tab = self.tabs[tab_idx]
+            name = os.path.basename(tab.file_path) or tab.file_path
+            win = tk.Toplevel(self.root)
+            win.overrideredirect(True)
+            try:
+                win.attributes("-topmost", True)
+            except tk.TclError:
+                pass
+            frame = tk.Frame(
+                win,
+                bg=self.palette.selection_bg,
+                highlightthickness=1,
+                highlightbackground=self.palette.accent,
+                padx=8,
+                pady=2,
+            )
+            frame.pack()
+            group_name = self._get_tab_group(tab)
+            if group_name:
+                grp_color = self.prefs.tab_groups.get(group_name, self.palette.accent)
+                tk.Frame(frame, bg=grp_color, width=3).pack(side=tk.LEFT, fill=tk.Y, padx=(0, 4))
+            tk.Label(
+                frame,
+                text=name,
+                bg=self.palette.selection_bg,
+                fg=self.palette.selection_fg,
+                font=("Segoe UI", 9, "bold"),
+            ).pack(side=tk.LEFT)
+            self._drag_ghost_win = win
+        self._drag_ghost_win.geometry(f"+{x_root + 8}+{y_root - 14}")
+
+    def _hide_drag_ghost(self) -> None:
+        if self._drag_ghost_win is not None:
+            try:
+                self._drag_ghost_win.destroy()
+            except tk.TclError:
+                pass
+            self._drag_ghost_win = None
+
     def _on_tab_press(self, event: tk.Event, index: int) -> None:
         self._cancel_tab_animation()
         self._cancel_tab_leave()
         self._hide_tab_tooltip()
         self._drag_tab_index = index
         self._drag_start_x = event.x_root
+        self._drag_start_y = event.y_root
         self._dragging_tab = False
-        if len(self.tabs) >= 2:
+        self._drop_target_group = None
+        if len(self._tab_pills) >= 2 or self._should_show_group_strip():
             self._style_tab_pill(index, state="pressed")
 
     def _on_tab_drag(self, event: tk.Event) -> None:
-        if self._drag_tab_index is None or len(self.tabs) < 2:
+        if self._drag_tab_index is None or (len(self._tab_pills) < 2 and not self._should_show_group_strip()):
             return
         if not self._dragging_tab:
-            if abs(event.x_root - self._drag_start_x) < 6:
+            if abs(event.x_root - self._drag_start_x) < 6 and abs(event.y_root - self._drag_start_y) < 6:
                 return
             self._dragging_tab = True
             self.root.configure(cursor="fleur")
@@ -978,7 +1389,7 @@ class MainWindow:
             first_pill = self._tab_pills[0]
             self._drag_pill_y = max(0, int(first_pill.winfo_y())) if first_pill.winfo_y() > 0 else 3
             self._drag_pill_h = max(int(first_pill.winfo_height()), 18)
-            slot_xs = self._compute_tab_slot_xs(self._drag_widths)
+            slot_xs = self._compute_tab_slot_xs(self._drag_widths, start_x=self._tab_strip_left_offset())
             self._drag_pill_start_x = slot_xs[self._drag_tab_index]
             self._pill_current_x = {}
 
@@ -991,15 +1402,28 @@ class MainWindow:
         curr = self._drag_tab_index
         dragged_pill = self._tab_pills[curr]
         dragged_w = self._drag_widths[curr]
-        total_w = sum(self._drag_widths) + 3 * (len(self._drag_widths) + 1)
-        max_x = max(3, max(self.tab_strip.winfo_width(), total_w) - dragged_w - 3)
+        start_x = self._tab_strip_left_offset()
+        total_w = sum(self._drag_widths) + 3 * (len(self._drag_widths) + 1) + int(start_x)
+        max_x = max(int(start_x), max(self.tab_strip.winfo_width(), total_w) - dragged_w - 3)
         dx = event.x_root - self._drag_start_x
-        new_x = max(3.0, min(float(max_x), self._drag_pill_start_x + dx))
+        new_x = max(start_x, min(float(max_x), self._drag_pill_start_x + dx))
 
         dragged_pill.place_configure(x=round(new_x))
         self._pill_current_x[dragged_pill] = new_x
 
-        slot_xs = self._compute_tab_slot_xs(self._drag_widths)
+        drop_group = self._find_group_drop_target(event.x_root, event.y_root)
+        self._highlight_group_drop_target(drop_group)
+        strip_y = self.tab_strip.winfo_rooty()
+        strip_h = self.tab_strip.winfo_height()
+        outside_strip = event.y_root < strip_y or event.y_root > strip_y + strip_h
+        if (outside_strip or drop_group is not None) and 0 <= curr < len(self._visible_tab_indices):
+            self._show_drag_ghost(self._visible_tab_indices[curr], event.x_root, event.y_root)
+        else:
+            self._hide_drag_ghost()
+        if drop_group is not None:
+            return
+
+        slot_xs = self._compute_tab_slot_xs(self._drag_widths, start_x=start_x)
         drag_center = new_x + (dragged_w / 2.0)
         target = sum(
             1
@@ -1008,16 +1432,21 @@ class MainWindow:
         )
 
         if target != curr:
-            self.move_tab(curr, target, rerender=False)
+            from_tab = self._visible_tab_indices[curr]
+            to_tab = self._visible_tab_indices[target]
+            self.move_tab(from_tab, to_tab, rerender=False)
+            self._visible_tab_indices = self._compute_visible_tab_indices()
             pill = self._tab_pills.pop(curr)
             self._tab_pills.insert(target, pill)
             dot = self._tab_dots.pop(curr)
             self._tab_dots.insert(target, dot)
+            pw = self._tab_pill_widgets.pop(curr)
+            self._tab_pill_widgets.insert(target, pw)
             w = self._drag_widths.pop(curr)
             self._drag_widths.insert(target, w)
             self._drag_tab_index = target
 
-            new_slots = self._compute_tab_slot_xs(self._drag_widths)
+            new_slots = self._compute_tab_slot_xs(self._drag_widths, start_x=start_x)
             anim_targets = {
                 self._tab_pills[i]: new_slots[i]
                 for i in range(len(self._tab_pills))
@@ -1026,6 +1455,7 @@ class MainWindow:
             self._animate_tab_pills(anim_targets)
 
     def _finish_tab_drag(self) -> None:
+        self._hide_drag_ghost()
         self._cancel_tab_animation()
         for i, pill in enumerate(self._tab_pills):
             if not pill.winfo_exists():
@@ -1045,8 +1475,16 @@ class MainWindow:
         self._dragging_tab = False
         self.root.configure(cursor="")
         if was_dragging:
+            self._hide_drag_ghost()
+            drop_group = self._drop_target_group
+            self._highlight_group_drop_target(None)
+            if drop_group is not None and 0 <= idx < len(self._visible_tab_indices):
+                tab_idx = self._visible_tab_indices[idx]
+                self._finish_tab_drag()
+                self._assign_tab_group(tab_idx, "" if drop_group == "__ungrouped__" else drop_group)
+                return
             if 0 <= idx < len(self._tab_pills) and self._drag_widths:
-                slot_xs = self._compute_tab_slot_xs(self._drag_widths)
+                slot_xs = self._compute_tab_slot_xs(self._drag_widths, start_x=self._tab_strip_left_offset())
                 dragged_pill = self._tab_pills[idx]
                 target_x = slot_xs[idx]
                 cur_x = self._pill_current_x.get(dragged_pill, target_x)
@@ -1058,18 +1496,22 @@ class MainWindow:
                     )
                     return
             self._finish_tab_drag()
-        elif idx != self.active_index:
-            self.select_tab(idx)
         else:
-            self._style_tab_pill(idx, state="normal")
+            tab_idx = self._visible_tab_indices[idx] if 0 <= idx < len(self._visible_tab_indices) else -1
+            if tab_idx >= 0 and tab_idx != self.active_index:
+                self.select_tab(tab_idx)
+            else:
+                self._style_tab_pill(idx, state="normal")
 
     def _refresh_tab_dots(self) -> None:
         dots = getattr(self, "_tab_dots", [])
-        if len(dots) != len(self.tabs):
+        if len(dots) != len(self._visible_tab_indices):
             self._render_tab_strip()
             return
-        for dot, tab in zip(dots, self.tabs):
-            color = self._status_color(tab.status)
+        for dot, tab_idx in zip(dots, self._visible_tab_indices):
+            if not (0 <= tab_idx < len(self.tabs)):
+                continue
+            color = self._status_color(self.tabs[tab_idx].status)
             if str(dot.cget("fg")) != color:
                 dot.configure(fg=color)
 
@@ -1107,6 +1549,28 @@ class MainWindow:
             command=lambda: self.move_tab(index, index + 1),
             state=tk.NORMAL if index < len(self.tabs) - 1 else tk.DISABLED,
         )
+        group_menu = tk.Menu(menu, tearoff=0)
+        current_group = self._get_tab_group(self.tabs[index]) if 0 <= index < len(self.tabs) else ""
+        for grp_name in sorted(self.prefs.tab_groups.keys(), key=str.casefold):
+            prefix = "✓ " if grp_name == current_group else "   "
+            group_menu.add_command(
+                label=f"{prefix}{grp_name}",
+                command=lambda g=grp_name: self._assign_tab_group(index, g),
+            )
+        if self.prefs.tab_groups:
+            group_menu.add_separator()
+        group_menu.add_command(
+            label="New Group...",
+            command=lambda: self._open_new_group_dialog(index=index),
+        )
+        if current_group:
+            group_menu.add_command(
+                label="Remove from Group",
+                command=lambda: self._assign_tab_group(index, ""),
+            )
+        menu.add_cascade(label="Assign Group", menu=group_menu)
+        if self.palette.name == "light":
+            apply_menu_theme(group_menu, self.palette)
         menu.add_separator()
         menu.add_command(label="Close", command=lambda: self.close_tab(index))
         menu.add_command(label="Close Others", command=self.close_other_tabs)
@@ -1132,14 +1596,45 @@ class MainWindow:
             self.tabs[index].reload_file()
 
     def _cycle_tab(self, delta: int) -> None:
-        if len(self.tabs) <= 1:
+        pool = self._visible_tab_indices if self._visible_tab_indices else list(range(len(self.tabs)))
+        if len(pool) <= 1:
             return
-        self.select_tab((self.active_index + delta) % len(self.tabs))
+        if self.active_index in pool:
+            pos = pool.index(self.active_index)
+            self.select_tab(pool[(pos + delta) % len(pool)])
+        else:
+            self.select_tab(pool[0])
 
     def _select_tab_number(self, number: int) -> None:
+        pool = self._visible_tab_indices if self._visible_tab_indices else list(range(len(self.tabs)))
         idx = number - 1
-        if 0 <= idx < len(self.tabs):
-            self.select_tab(idx)
+        if 0 <= idx < len(pool):
+            self.select_tab(pool[idx])
+
+    def _open_quick_tab_switcher(self) -> None:
+        if not self.tabs:
+            return
+        items = [
+            (i, os.path.basename(t.file_path) or t.file_path, t.file_path, self._get_tab_group(t))
+            for i, t in enumerate(self.tabs)
+        ]
+
+        def _on_pick(tab_idx: int) -> None:
+            if not (0 <= tab_idx < len(self.tabs)):
+                return
+            if tab_idx not in self._visible_tab_indices:
+                self.prefs.active_tab_group = ""
+                self._pack_tab_strip()
+                self._render_tab_strip()
+            self.select_tab(tab_idx)
+
+        QuickTabSwitcherDialog(
+            self.root,
+            self.palette,
+            items,
+            self.active_index,
+            on_select=_on_pick,
+        )
 
     def _copy_tab_path(self, index: int) -> None:
         if 0 <= index < len(self.tabs):

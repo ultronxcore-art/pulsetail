@@ -517,6 +517,7 @@ class TestMainWindowSmoke(unittest.TestCase):
                     "Open Containing Folder",
                     "Move Left",
                     "Move Right",
+                    "Assign Group",
                     "Close",
                     "Close Others",
                     "Close All",
@@ -1689,6 +1690,98 @@ class TestThemeSystem(unittest.TestCase):
                 app._close_tab_by_pill(p1)
                 self.assertEqual(len(app.tabs), 1)
                 self.assertEqual(os.path.basename(app.tabs[0].file_path), "first.log")
+            finally:
+                app._on_close_app()
+
+
+class TestTabGroupsAndQuickSwitcher(unittest.TestCase):
+    def test_tab_groups_persistence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "prefs.json")
+            prefs = AppPreferences()
+            prefs.tab_groups = {"Monitor": "#3B82F6", "ERP": "#10B981"}
+            prefs.file_groups = {"C:/logs/erp.log": "ERP"}
+            prefs.active_tab_group = "ERP"
+            PreferencesManager.save_to_file(prefs, cfg_path)
+
+            loaded = PreferencesManager.load_from_file(cfg_path)
+            self.assertEqual(loaded.tab_groups, {"Monitor": "#3B82F6", "ERP": "#10B981"})
+            self.assertEqual(loaded.file_groups, {"C:/logs/erp.log": "ERP"})
+            self.assertEqual(loaded.active_tab_group, "ERP")
+
+    def test_group_filtering_and_quick_switcher(self) -> None:
+        from pulsetail.ui.dialogs import QuickTabSwitcherDialog
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mon = os.path.join(tmp, "monitor.log")
+            erp1 = os.path.join(tmp, "erp_1.log")
+            erp2 = os.path.join(tmp, "erp_2.log")
+            cfg_path = os.path.join(tmp, "cfg.json")
+            for path in (mon, erp1, erp2):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("ok\n")
+
+            root = tk.Tk()
+            root.withdraw()
+            app = MainWindow(root, parse_args(["--config", cfg_path, mon, erp1, erp2]))
+            try:
+                self.assertTrue(bool(root.bind("<Control-p>")))
+                app.prefs.tab_groups["Monitor"] = "#3B82F6"
+                app.prefs.tab_groups["ERP"] = "#10B981"
+                app._assign_tab_group(0, "Monitor")
+                app._assign_tab_group(1, "ERP")
+                app._assign_tab_group(2, "ERP")
+
+                self.assertTrue(app._should_show_group_strip())
+                self.assertEqual(app._visible_tab_indices, [0, 1, 2])
+
+                # Filter to ERP group: only tabs 1 and 2 are visible, active tab switches to 1
+                app.select_tab(0)
+                app._set_active_group_filter("ERP")
+                self.assertEqual(app._visible_tab_indices, [1, 2])
+                self.assertEqual(len(app._tab_pills), 2)
+                self.assertEqual(app.active_index, 1)
+
+                # Cycling stays within the filtered group
+                app._cycle_tab(1)
+                self.assertEqual(app.active_index, 2)
+                app._cycle_tab(1)
+                self.assertEqual(app.active_index, 1)
+
+                # QuickTabSwitcherDialog filters by group or filename and selects target
+                picked: list[int] = []
+                items = [
+                    (i, os.path.basename(t.file_path), t.file_path, app._get_tab_group(t))
+                    for i, t in enumerate(app.tabs)
+                ]
+                dlg = QuickTabSwitcherDialog(
+                    root,
+                    app.palette,
+                    items,
+                    app.active_index,
+                    on_select=picked.append,
+                )
+                dlg._query_var.set("monitor")
+                root.update_idletasks()
+                self.assertEqual(dlg._filtered_indices, [0])
+                dlg._confirm()
+                self.assertEqual(picked, [0])
+
+                # All pill is present and drag-drop onto a group pill reassigns the tab
+                group_labels = [
+                    w.cget("text")
+                    for pill in app.group_strip.winfo_children()
+                    for w in pill.winfo_children()
+                    if hasattr(w, "cget") and "text" in w.keys()
+                ]
+                self.assertTrue(any(lbl.startswith("All (") for lbl in group_labels))
+
+                app._set_active_group_filter("")
+                app._drag_tab_index = 0
+                app._dragging_tab = True
+                app._drop_target_group = "Qtrack"
+                app._on_tab_release(mock.Mock())
+                self.assertEqual(app._get_tab_group(app.tabs[0]), "Qtrack")
             finally:
                 app._on_close_app()
 

@@ -8,7 +8,7 @@ import time
 import tkinter as tk
 import webbrowser
 from tkinter import colorchooser, font as tkfont, messagebox, ttk
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .. import __version__
 from ..highlighter import HighlightEngine
@@ -853,3 +853,237 @@ class UpdateStatusDialog(tk.Toplevel):
         )
 
         _finalize_dialog(self, parent, palette, 400, 150, grab=True)
+
+
+GROUP_COLOR_PRESETS: Tuple[str, ...] = (
+    "#3B82F6",  # Blue
+    "#10B981",  # Emerald
+    "#F59E0B",  # Amber
+    "#EF4444",  # Red
+    "#8B5CF6",  # Violet
+    "#06B6D4",  # Cyan
+    "#F97316",  # Orange
+    "#EC4899",  # Pink
+)
+
+
+class TabGroupDialog(tk.Toplevel):
+    """Modal dialog for creating or assigning a named, color-coded tab group."""
+
+    def __init__(
+        self,
+        parent: tk.Tk,
+        palette: ThemePalette,
+        existing_groups: Dict[str, str],
+        initial_name: str = "",
+        initial_color: str = "",
+    ) -> None:
+        super().__init__(parent)
+        self.withdraw()
+        self.title("Tab Group")
+        self.transient(parent)
+        self.configure(bg=palette.bg_root)
+        self.resizable(False, False)
+
+        self._existing_groups = dict(existing_groups)
+        self.result: Optional[Tuple[str, str]] = None
+
+        default_color = initial_color or GROUP_COLOR_PRESETS[len(existing_groups) % len(GROUP_COLOR_PRESETS)]
+        self._name_var = tk.StringVar(value=initial_name)
+        self._color_var = tk.StringVar(value=default_color)
+
+        frame = ttk.Frame(self, padding=14)
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(frame, text="Group name (e.g. Monitor, ERP, Qtrack):").pack(anchor="w")
+        combo = ttk.Combobox(
+            frame,
+            textvariable=self._name_var,
+            values=sorted(self._existing_groups.keys(), key=str.casefold),
+            width=32,
+        )
+        combo.pack(fill=tk.X, pady=(4, 10))
+        combo.bind("<<ComboboxSelected>>", self._on_group_picked)
+
+        ttk.Label(frame, text="Group color:").pack(anchor="w")
+        swatch_row = ttk.Frame(frame)
+        swatch_row.pack(fill=tk.X, pady=(4, 12))
+
+        self._swatch_frames: List[Tuple[str, tk.Frame]] = []
+        for hex_color in GROUP_COLOR_PRESETS:
+            box = tk.Frame(
+                swatch_row,
+                bg=hex_color,
+                width=22,
+                height=22,
+                cursor="hand2",
+                highlightthickness=2,
+                highlightbackground=palette.fg_primary if hex_color.lower() == default_color.lower() else palette.border,
+            )
+            box.pack_propagate(False)
+            box.pack(side=tk.LEFT, padx=(0, 6))
+            box.bind("<Button-1>", lambda _e, c=hex_color: self._select_color(c))
+            self._swatch_frames.append((hex_color, box))
+
+        self._custom_preview = tk.Frame(
+            swatch_row,
+            bg=default_color,
+            width=22,
+            height=22,
+            highlightthickness=1,
+            highlightbackground=palette.border,
+        )
+        self._custom_preview.pack_propagate(False)
+        self._custom_preview.pack(side=tk.LEFT, padx=(6, 4))
+
+        ttk.Button(swatch_row, text="Custom...", command=self._pick_custom_color).pack(side=tk.LEFT)
+
+        btns = ttk.Frame(frame)
+        btns.pack(fill=tk.X)
+        ttk.Button(btns, text="Cancel", command=self.destroy).pack(side=tk.RIGHT)
+        ttk.Button(btns, text="Save", style="Accent.TButton", command=self._on_save).pack(
+            side=tk.RIGHT, padx=(0, 6)
+        )
+
+        self.bind("<Return>", lambda _e: self._on_save())
+        self.bind("<Escape>", lambda _e: self.destroy())
+
+        _finalize_dialog(self, parent, palette, 360, 185, grab=True)
+        combo.focus_set()
+        combo.icursor(tk.END)
+
+    def _on_group_picked(self, _event: tk.Event) -> None:
+        name = self._name_var.get().strip()
+        if name in self._existing_groups:
+            self._select_color(self._existing_groups[name])
+
+    def _select_color(self, hex_color: str) -> None:
+        self._color_var.set(hex_color)
+        self._custom_preview.configure(bg=hex_color)
+        for preset, box in self._swatch_frames:
+            is_sel = preset.lower() == hex_color.lower()
+            box.configure(highlightthickness=2 if is_sel else 1)
+
+    def _pick_custom_color(self) -> None:
+        chosen = colorchooser.askcolor(color=self._color_var.get(), parent=self, title="Group Color")
+        if chosen and chosen[1]:
+            self._select_color(chosen[1])
+
+    def _on_save(self) -> None:
+        name = self._name_var.get().strip()
+        if not name:
+            messagebox.showwarning("Tab Group", "Please enter a group name.", parent=self)
+            return
+        self.result = (name, self._color_var.get() or GROUP_COLOR_PRESETS[0])
+        self.destroy()
+
+
+class QuickTabSwitcherDialog(tk.Toplevel):
+    """Quick tab switcher popup (Ctrl+P) with live filtering by name, path, or group."""
+
+    def __init__(
+        self,
+        parent: tk.Tk,
+        palette: ThemePalette,
+        items: List[Tuple[int, str, str, str]],
+        active_tab_index: int,
+        on_select: Callable[[int], None],
+    ) -> None:
+        """`items` is a list of `(tab_index, filename, full_path, group_name)`."""
+        super().__init__(parent)
+        self.withdraw()
+        self.title("Quick Switch Tab")
+        self.transient(parent)
+        self.configure(bg=palette.bg_root)
+
+        self._all_items = items
+        self._filtered_indices: List[int] = []
+        self._on_select = on_select
+
+        frame = ttk.Frame(self, padding=10)
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        self._query_var = tk.StringVar()
+        entry = ttk.Entry(frame, textvariable=self._query_var)
+        entry.pack(fill=tk.X, pady=(0, 8))
+
+        list_frame = tk.Frame(
+            frame,
+            bg=palette.bg_surface,
+            highlightthickness=1,
+            highlightbackground=palette.border,
+        )
+        list_frame.pack(fill=tk.BOTH, expand=True)
+
+        self._listbox = tk.Listbox(
+            list_frame,
+            bg=palette.bg_surface,
+            fg=palette.fg_primary,
+            selectbackground=palette.selection_bg,
+            selectforeground=palette.selection_fg,
+            highlightthickness=0,
+            bd=0,
+            activestyle="none",
+            font=("Segoe UI", 9),
+            height=12,
+        )
+        scrollbar = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self._listbox.yview)
+        self._listbox.configure(yscrollcommand=scrollbar.set)
+        self._listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4, pady=4)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        self._query_var.trace_add("write", lambda *_args: self._refresh_list())
+        self._refresh_list(initial_active=active_tab_index)
+
+        entry.bind("<Down>", lambda _e: self._move_selection(1))
+        entry.bind("<Up>", lambda _e: self._move_selection(-1))
+        entry.bind("<Return>", lambda _e: self._confirm())
+        self._listbox.bind("<Double-Button-1>", lambda _e: self._confirm())
+        self._listbox.bind("<Return>", lambda _e: self._confirm())
+        self.bind("<Escape>", lambda _e: self.destroy())
+
+        _finalize_dialog(self, parent, palette, 540, 320, grab=True)
+        entry.focus_set()
+
+    def _refresh_list(self, initial_active: Optional[int] = None) -> None:
+        query = self._query_var.get().strip().lower()
+        self._listbox.delete(0, tk.END)
+        self._filtered_indices.clear()
+
+        select_pos = 0
+        for tab_idx, name, path, group in self._all_items:
+            haystack = f"{group} {name} {path}".lower()
+            if query and query not in haystack:
+                continue
+            prefix = f"[{group}] " if group else ""
+            self._listbox.insert(tk.END, f"{prefix}{name}  —  {path}")
+            self._filtered_indices.append(tab_idx)
+            if initial_active is not None and tab_idx == initial_active:
+                select_pos = len(self._filtered_indices) - 1
+
+        if self._filtered_indices:
+            self._listbox.selection_set(select_pos)
+            self._listbox.activate(select_pos)
+            self._listbox.see(select_pos)
+
+    def _move_selection(self, delta: int) -> str:
+        if not self._filtered_indices:
+            return "break"
+        sel = self._listbox.curselection()
+        cur = sel[0] if sel else 0
+        nxt = max(0, min(len(self._filtered_indices) - 1, cur + delta))
+        self._listbox.selection_clear(0, tk.END)
+        self._listbox.selection_set(nxt)
+        self._listbox.activate(nxt)
+        self._listbox.see(nxt)
+        return "break"
+
+    def _confirm(self) -> None:
+        sel = self._listbox.curselection()
+        if not sel:
+            return
+        idx = sel[0]
+        if 0 <= idx < len(self._filtered_indices):
+            tab_idx = self._filtered_indices[idx]
+            self.destroy()
+            self._on_select(tab_idx)

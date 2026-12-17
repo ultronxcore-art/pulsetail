@@ -51,6 +51,7 @@ def _dict_to_prefs(data: Dict[str, Any]) -> AppPreferences:
         "max_recent_files",
         "theme",
         "config_version",
+        "active_tab_group",
         "current_tab_index",
     ):
         if key in data:
@@ -119,6 +120,12 @@ def _dict_to_prefs(data: Dict[str, Any]) -> AppPreferences:
 
     if isinstance(data.get("open_file_encodings"), dict):
         prefs.open_file_encodings = {str(k): str(v) for k, v in data["open_file_encodings"].items()}
+
+    if isinstance(data.get("tab_groups"), dict):
+        prefs.tab_groups = {str(k): str(v) for k, v in data["tab_groups"].items() if str(k).strip()}
+
+    if isinstance(data.get("file_groups"), dict):
+        prefs.file_groups = {str(k): str(v) for k, v in data["file_groups"].items() if str(v).strip()}
 
     return prefs
 

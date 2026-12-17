@@ -89,4 +89,7 @@ class AppPreferences:
     recent_files: List[str] = field(default_factory=list)
     open_files: List[str] = field(default_factory=list)
     open_file_encodings: Dict[str, str] = field(default_factory=dict)
+    tab_groups: Dict[str, str] = field(default_factory=dict)
+    file_groups: Dict[str, str] = field(default_factory=dict)
+    active_tab_group: str = ""
     current_tab_index: int = 0
