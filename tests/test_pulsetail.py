@@ -1665,7 +1665,7 @@ class TestThemeSystem(unittest.TestCase):
             try:
                 app.select_tab(0)
                 p1 = app._tab_pills[1]
-                close_lbl = p1.winfo_children()[2]
+                close_lbl = app._tab_pill_widgets[1][3]
 
                 # Hover highlights inactive tab
                 app._on_tab_enter(p1)

@@ -50,7 +50,7 @@ class MainWindow:
         self.active_index: int = -1
         self._tab_pills: List[tk.Frame] = []
         self._visible_tab_indices: List[int] = []
-        self._tab_pill_widgets: List[Tuple[tk.Label, tk.Label, tk.Label]] = []
+        self._tab_pill_widgets: List[Tuple[tk.Frame, tk.Label, tk.Label, tk.Label]] = []
         self._grp_btn_frame: Optional[tk.Frame] = None
         self._group_pills: List[Tuple[str, tk.Frame]] = []
         self._drop_target_group: Optional[str] = None
@@ -728,6 +728,21 @@ class MainWindow:
         self._refresh_empty_state()
         self._sync_controls_from_active()
 
+    @staticmethod
+    def _blend_hex(fg_hex: str, bg_hex: str, alpha: float) -> str:
+        """Blend two #RRGGBB colors for soft tinted pills across light and dark themes."""
+        try:
+            f = fg_hex.lstrip("#")
+            b = bg_hex.lstrip("#")
+            fr, fg_, fb = int(f[0:2], 16), int(f[2:4], 16), int(f[4:6], 16)
+            br, bg_, bb = int(b[0:2], 16), int(b[2:4], 16), int(b[4:6], 16)
+            r = round(br + (fr - br) * alpha)
+            g = round(bg_ + (fg_ - bg_) * alpha)
+            bl = round(bb + (fb - bb) * alpha)
+            return f"#{r:02x}{g:02x}{bl:02x}"
+        except (ValueError, IndexError):
+            return bg_hex
+
     def _render_group_strip(self) -> None:
         self._group_pills = []
         self._drop_target_group = None
@@ -753,19 +768,24 @@ class MainWindow:
 
         def _make_filter_pill(key: str, label: str, dot_color: Optional[str] = None, allow_menu: bool = False) -> None:
             is_sel = self.prefs.active_tab_group == key
-            bg = self.palette.bg_elevated if is_sel else self.palette.bg_surface
-            border = self.palette.accent if is_sel else self.palette.border
-            fg = self.palette.fg_primary if is_sel else self.palette.fg_muted
+            if dot_color:
+                bg = self._blend_hex(dot_color, self.palette.bg_surface, 0.20 if is_sel else 0.09)
+                border = dot_color if is_sel else self._blend_hex(dot_color, self.palette.border, 0.40)
+                fg = self.palette.fg_primary if is_sel else self.palette.fg_muted
+            else:
+                bg = self._blend_hex(self.palette.accent, self.palette.bg_surface, 0.16 if is_sel else 0.0)
+                border = self.palette.accent if is_sel else self.palette.border
+                fg = self.palette.fg_primary if is_sel else self.palette.fg_muted
             pill = tk.Frame(
                 self.group_strip,
                 bg=bg,
-                padx=6,
-                pady=1,
+                padx=8,
+                pady=2,
                 highlightthickness=1,
                 highlightbackground=border,
                 cursor="hand2",
             )
-            pill.pack(side=tk.LEFT, padx=(3, 0), pady=(3, 1))
+            pill.pack(side=tk.LEFT, padx=(4, 0), pady=(3, 2))
             if key:
                 self._group_pills.append((key, pill))
             widgets: List[tk.Widget] = [pill]
@@ -926,8 +946,8 @@ class MainWindow:
             pill = tk.Frame(
                 self.tab_strip,
                 bg=bg,
-                padx=6,
-                pady=2,
+                padx=0,
+                pady=0,
                 highlightthickness=1,
                 highlightbackground=tab_border,
             )
@@ -938,18 +958,21 @@ class MainWindow:
             group_widgets: List[tk.Widget] = []
             if group_name:
                 group_color = self.prefs.tab_groups.get(group_name, self.palette.accent)
-                stripe = tk.Frame(pill, bg=group_color, width=3)
-                stripe.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 4))
+                stripe = tk.Frame(pill, bg=group_color, height=2)
+                stripe.pack(side=tk.TOP, fill=tk.X)
                 group_widgets.append(stripe)
 
+            body = tk.Frame(pill, bg=bg, padx=6, pady=2 if not group_name else 1)
+            body.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
             dot_color = self._status_color(tab.status)
-            dot = tk.Label(pill, text="●", fg=dot_color, bg=bg, font=("Segoe UI", 8))
+            dot = tk.Label(body, text="●", fg=dot_color, bg=bg, font=("Segoe UI", 8))
             dot.pack(side=tk.LEFT, padx=(0, 4))
             self._tab_dots.append(dot)
 
             name = os.path.basename(tab.file_path) or tab.file_path
             lbl = tk.Label(
-                pill,
+                body,
                 text=name,
                 fg=self.palette.fg_primary if is_active else self.palette.fg_muted,
                 bg=bg,
@@ -958,7 +981,7 @@ class MainWindow:
             )
             lbl.pack(side=tk.LEFT)
             close_lbl = tk.Label(
-                pill,
+                body,
                 text="×",
                 fg=self.palette.fg_muted,
                 bg=bg,
@@ -967,14 +990,14 @@ class MainWindow:
                 padx=3,
             )
             close_lbl.pack(side=tk.LEFT, padx=(4, 0))
-            self._tab_pill_widgets.append((dot, lbl, close_lbl))
+            self._tab_pill_widgets.append((body, dot, lbl, close_lbl))
 
-            for widget in (pill, dot, lbl, *group_widgets):
+            for widget in (pill, body, dot, lbl, *group_widgets):
                 widget.bind("<ButtonPress-1>", lambda e, p=pill: self._on_tab_press(e, self._tab_pills.index(p)))
                 widget.bind("<B1-Motion>", self._on_tab_drag)
                 widget.bind("<ButtonRelease-1>", self._on_tab_release)
                 widget.bind("<Button-3>", lambda e, p=pill: self._show_tab_context_menu(e, self._visible_tab_indices[self._tab_pills.index(p)]))
-            for widget in (pill, dot, lbl, close_lbl, *group_widgets):
+            for widget in (pill, body, dot, lbl, close_lbl, *group_widgets):
                 widget.bind("<Button-2>", lambda _e, p=pill: self._close_tab_by_pill(p))
                 widget.bind("<Enter>", lambda _e, p=pill: self._on_tab_enter(p))
                 widget.bind("<Leave>", lambda _e, p=pill: self._on_tab_leave(p))
@@ -1217,7 +1240,8 @@ class MainWindow:
 
         pill.configure(bg=bg, highlightbackground=border, cursor=cursor)
         if index < len(self._tab_pill_widgets):
-            dot, lbl, close_lbl = self._tab_pill_widgets[index]
+            body, dot, lbl, close_lbl = self._tab_pill_widgets[index]
+            body.configure(bg=bg, cursor=cursor)
             dot.configure(bg=bg, cursor=cursor)
             lbl_cursor = cursor if state == "dragging" else "hand2"
             lbl_font = ("Segoe UI", 9, "bold" if is_active else "normal")
@@ -1364,7 +1388,8 @@ class MainWindow:
         self._hide_tab_tooltip()
         self._drag_tab_index = index
         self._drag_start_x = event.x_root
-        self._drag_start_y = event.y_root
+        y_root = getattr(event, "y_root", 0)
+        self._drag_start_y = y_root if isinstance(y_root, (int, float)) else 0
         self._dragging_tab = False
         self._drop_target_group = None
         if len(self._tab_pills) >= 2 or self._should_show_group_strip():
@@ -1374,7 +1399,9 @@ class MainWindow:
         if self._drag_tab_index is None or (len(self._tab_pills) < 2 and not self._should_show_group_strip()):
             return
         if not self._dragging_tab:
-            if abs(event.x_root - self._drag_start_x) < 6 and abs(event.y_root - self._drag_start_y) < 6:
+            y_root = getattr(event, "y_root", self._drag_start_y)
+            dy = abs(y_root - self._drag_start_y) if isinstance(y_root, (int, float)) else 0
+            if abs(event.x_root - self._drag_start_x) < 6 and dy < 6:
                 return
             self._dragging_tab = True
             self.root.configure(cursor="fleur")
@@ -1411,17 +1438,19 @@ class MainWindow:
         dragged_pill.place_configure(x=round(new_x))
         self._pill_current_x[dragged_pill] = new_x
 
-        drop_group = self._find_group_drop_target(event.x_root, event.y_root)
-        self._highlight_group_drop_target(drop_group)
-        strip_y = self.tab_strip.winfo_rooty()
-        strip_h = self.tab_strip.winfo_height()
-        outside_strip = event.y_root < strip_y or event.y_root > strip_y + strip_h
-        if (outside_strip or drop_group is not None) and 0 <= curr < len(self._visible_tab_indices):
-            self._show_drag_ghost(self._visible_tab_indices[curr], event.x_root, event.y_root)
-        else:
-            self._hide_drag_ghost()
-        if drop_group is not None:
-            return
+        y_root = getattr(event, "y_root", None)
+        if isinstance(y_root, (int, float)):
+            drop_group = self._find_group_drop_target(event.x_root, y_root)
+            self._highlight_group_drop_target(drop_group)
+            strip_y = self.tab_strip.winfo_rooty()
+            strip_h = self.tab_strip.winfo_height()
+            outside_strip = y_root < strip_y or y_root > strip_y + strip_h
+            if (outside_strip or drop_group is not None) and 0 <= curr < len(self._visible_tab_indices):
+                self._show_drag_ghost(self._visible_tab_indices[curr], event.x_root, y_root)
+            else:
+                self._hide_drag_ghost()
+            if drop_group is not None:
+                return
 
         slot_xs = self._compute_tab_slot_xs(self._drag_widths, start_x=start_x)
         drag_center = new_x + (dragged_w / 2.0)
