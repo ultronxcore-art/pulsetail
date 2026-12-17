@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import threading
+import time
 import tkinter as tk
 import webbrowser
 from tkinter import colorchooser, font as tkfont, messagebox, ttk
@@ -16,7 +18,13 @@ from ..models import (
     HighlightRule,
     TabShowThreshold,
 )
-from ..updater import UpdateInfo
+from ..updater import (
+    UpdateInfo,
+    UpdateInstallError,
+    download_update,
+    is_frozen_app,
+    launch_windows_updater,
+)
 from .theme import (
     ThemePalette,
     apply_window_chrome,
@@ -571,33 +579,54 @@ class AboutDialog(tk.Toplevel):
 class UpdateDialog(tk.Toplevel):
     """Displays details about an available PulseTail update."""
 
-    def __init__(self, parent: tk.Tk, info: UpdateInfo, palette: ThemePalette) -> None:
+    def __init__(
+        self,
+        parent: tk.Tk,
+        info: UpdateInfo,
+        palette: ThemePalette,
+        on_before_restart: Optional[Callable[[], None]] = None,
+    ) -> None:
         super().__init__(parent)
         self.withdraw()
         self.title("Update Available — PulseTail")
-        height = 320 if info.release_notes else 190
+        self._parent = parent
+        self._info = info
+        self._on_before_restart = on_before_restart
+        self._cancel_event: Optional[threading.Event] = None
+        self._is_downloading = False
+        self._download_started_at = 0.0
+
+        can_self_update = bool(info.download_url and is_frozen_app() and on_before_restart is not None)
+        notes_lines = min(5, max(2, info.release_notes.count("\n") + 1)) if info.release_notes else 0
+        step1_height = (175 + notes_lines * 18) if info.release_notes else 160
+        self._step1_size = (420, step1_height)
         self.transient(parent)
         self.configure(bg=palette.bg_root)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
 
-        frame = ttk.Frame(self, padding=16)
-        frame.pack(fill=tk.BOTH, expand=True)
+        container = ttk.Frame(self, padding=16)
+        container.pack(fill=tk.BOTH, expand=True)
+
+        # --- Step 1: Release details and actions ---
+        self._step1_frame = ttk.Frame(container)
+        self._step1_frame.pack(fill=tk.BOTH, expand=True)
 
         ttk.Label(
-            frame,
+            self._step1_frame,
             text=f"PulseTail v{info.latest_version} is available!",
             font=("Segoe UI", 13, "bold"),
         ).pack(anchor="w")
         ttk.Label(
-            frame,
+            self._step1_frame,
             text=f"Installed version: v{info.current_version}",
             foreground=palette.accent,
         ).pack(anchor="w", pady=(2, 10))
 
         if info.release_notes:
-            ttk.Label(frame, text="Release notes:").pack(anchor="w", pady=(0, 4))
+            ttk.Label(self._step1_frame, text="Release notes:").pack(anchor="w", pady=(0, 4))
             notes = tk.Text(
-                frame,
-                height=7,
+                self._step1_frame,
+                height=notes_lines,
                 wrap=tk.WORD,
                 bg=palette.bg_surface,
                 fg=palette.fg_primary,
@@ -611,17 +640,32 @@ class UpdateDialog(tk.Toplevel):
             )
             notes.insert("1.0", info.release_notes)
             notes.configure(state=tk.DISABLED)
-            notes.pack(fill=tk.BOTH, expand=True, pady=(0, 12))
+            notes.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
 
-        btns = ttk.Frame(frame)
+        self._step1_status_var = tk.StringVar(value="")
+        self._step1_status_label = ttk.Label(
+            self._step1_frame,
+            textvariable=self._step1_status_var,
+            foreground=palette.fg_muted,
+        )
+
+        btns = ttk.Frame(self._step1_frame)
         btns.pack(fill=tk.X, side=tk.BOTTOM)
-        ttk.Button(btns, text="Close", command=self.destroy).pack(side=tk.RIGHT)
+        ttk.Button(btns, text="Close", command=self._on_close).pack(side=tk.RIGHT)
         ttk.Button(
             btns,
             text="Open Release Page",
             command=lambda: webbrowser.open(info.release_url),
         ).pack(side=tk.RIGHT, padx=(0, 6))
-        if info.download_url:
+
+        if can_self_update:
+            ttk.Button(
+                btns,
+                text="Update Now",
+                style="Accent.TButton",
+                command=self._start_self_update,
+            ).pack(side=tk.RIGHT, padx=(0, 6))
+        elif info.download_url:
             ttk.Button(
                 btns,
                 text="Download PulseTail.exe",
@@ -629,7 +673,150 @@ class UpdateDialog(tk.Toplevel):
                 command=lambda: webbrowser.open(info.download_url),
             ).pack(side=tk.RIGHT, padx=(0, 6))
 
-        _finalize_dialog(self, parent, palette, 460, height)
+        self._btns_frame = btns
+
+        # --- Step 2: Focused download progress view ---
+        self._step2_frame = ttk.Frame(container)
+
+        step2_center = ttk.Frame(self._step2_frame)
+        step2_center.place(relx=0.5, rely=0.5, anchor="center", relwidth=0.92)
+
+        ttk.Label(
+            step2_center,
+            text=f"Updating PulseTail to v{info.latest_version}...",
+            font=("Segoe UI", 12, "bold"),
+            anchor="center",
+        ).pack(fill=tk.X)
+
+        self._status_var = tk.StringVar(value="Starting download...")
+        ttk.Label(
+            step2_center,
+            textvariable=self._status_var,
+            foreground=palette.fg_muted,
+            font=("Segoe UI", 9),
+            anchor="center",
+        ).pack(fill=tk.X, pady=(6, 14))
+
+        self._progress = ttk.Progressbar(
+            step2_center,
+            style="Horizontal.TProgressbar",
+            mode="determinate",
+            maximum=100,
+        )
+        self._progress.pack(fill=tk.X, pady=(0, 18))
+
+        self._cancel_btn = ttk.Button(
+            step2_center,
+            text="Cancel",
+            command=self._on_close,
+        )
+        self._cancel_btn.pack()
+
+        _finalize_dialog(self, parent, palette, self._step1_size[0], self._step1_size[1])
+
+    def _on_close(self) -> None:
+        if self._is_downloading and self._cancel_event is not None:
+            self._cancel_event.set()
+            self._cancel_btn.configure(state=tk.DISABLED)
+            self._status_var.set("Cancelling download...")
+            return
+        self.destroy()
+
+    def _show_step2(self) -> None:
+        self._step1_status_label.pack_forget()
+        self._step1_frame.pack_forget()
+        self._cancel_btn.configure(state=tk.NORMAL)
+        self._status_var.set("Starting download...")
+        self._progress.configure(mode="indeterminate")
+        self._progress.start(12)
+        self._step2_frame.pack(fill=tk.BOTH, expand=True)
+        self.minsize(380, 155)
+        _center_on_parent(self, self._parent, 380, 155)
+
+    def _show_step1(self, status_message: str = "") -> None:
+        self._progress.stop()
+        self._step2_frame.pack_forget()
+        self._step1_frame.pack(fill=tk.BOTH, expand=True)
+        if status_message:
+            self._step1_status_var.set(status_message)
+            self._step1_status_label.pack(anchor="w", pady=(0, 8), before=self._btns_frame)
+        else:
+            self._step1_status_label.pack_forget()
+        self.minsize(*self._step1_size)
+        _center_on_parent(self, self._parent, *self._step1_size)
+
+    def _start_self_update(self) -> None:
+        if self._is_downloading or not self._info.download_url:
+            return
+        self._is_downloading = True
+        self._cancel_event = threading.Event()
+        self._download_started_at = time.monotonic()
+        self._show_step2()
+
+        cancel_event = self._cancel_event
+        download_url = self._info.download_url
+
+        def worker() -> None:
+            def on_progress(downloaded: int, total: Optional[int]) -> None:
+                self._parent.after(0, lambda d=downloaded, t=total: self._update_progress(d, t))
+
+            try:
+                exe_path = download_update(
+                    download_url,
+                    progress_callback=on_progress,
+                    cancel_event=cancel_event,
+                )
+            except Exception as exc:
+                self._parent.after(0, lambda err=str(exc): self._on_download_failed(err))
+                return
+            self._parent.after(0, lambda p=exe_path: self._on_download_finished(p))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _update_progress(self, downloaded: int, total: Optional[int]) -> None:
+        if not self.winfo_exists() or not self._is_downloading:
+            return
+        mb_done = downloaded / (1024 * 1024)
+        elapsed = max(0.05, time.monotonic() - self._download_started_at)
+        speed_mb = mb_done / elapsed
+        speed_txt = f" — {speed_mb:.1f} MB/s" if downloaded > 0 else ""
+
+        if total and total > 0:
+            pct = min(100.0, (downloaded / total) * 100.0)
+            if str(self._progress.cget("mode")) != "determinate":
+                self._progress.stop()
+                self._progress.configure(mode="determinate", maximum=100)
+            self._progress["value"] = pct
+            mb_total = total / (1024 * 1024)
+            self._status_var.set(f"{mb_done:.1f} / {mb_total:.1f} MB ({pct:.0f}%){speed_txt}")
+        else:
+            self._status_var.set(f"{mb_done:.1f} MB{speed_txt}")
+
+    def _on_download_failed(self, error_message: str) -> None:
+        if not self.winfo_exists():
+            return
+        self._is_downloading = False
+        if "cancelled" in error_message.lower():
+            self._show_step1("Download cancelled.")
+        else:
+            self._show_step1(error_message)
+            messagebox.showerror("Update Failed", error_message, parent=self)
+
+    def _on_download_finished(self, exe_path) -> None:
+        if not self.winfo_exists():
+            return
+        self._is_downloading = False
+        self._progress.stop()
+        self._progress.configure(mode="determinate", value=100)
+        self._status_var.set("Installing update and restarting...")
+        try:
+            launch_windows_updater(exe_path)
+        except UpdateInstallError as exc:
+            self._on_download_failed(str(exc))
+            return
+        self.destroy()
+        if self._on_before_restart is not None:
+            self._on_before_restart()
 
 
 class UpdateStatusDialog(tk.Toplevel):
