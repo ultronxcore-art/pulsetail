@@ -1617,7 +1617,10 @@ class TestThemeSystem(unittest.TestCase):
                      mock.patch.object(p2, "winfo_rootx", return_value=180), \
                      mock.patch.object(p2, "winfo_width", return_value=100):
                     app._on_tab_press(mock.Mock(x_root=20), 0)
+                    self.assertEqual(p0.cget("bg"), app.palette.selection_bg)
+                    self.assertEqual(p0.cget("highlightbackground"), app.palette.accent)
                     app._on_tab_drag(mock.Mock(x_root=150))
+                    self.assertEqual(p0.cget("cursor"), "fleur")
                     app._on_tab_release(mock.Mock(x_root=150))
 
                 self.assertEqual([os.path.basename(t.file_path) for t in app.tabs], ["c.log", "a.log", "b.log"])
@@ -1643,6 +1646,49 @@ class TestThemeSystem(unittest.TestCase):
                 self.assertEqual(menu.entrycget(left_idx, "state"), tk.DISABLED)
                 self.assertEqual(menu.entrycget(right_idx, "state"), tk.NORMAL)
                 app._menu_popup.close()
+            finally:
+                app._on_close_app()
+
+    def test_tab_hover_tooltip_and_middle_click_close(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "pulsetail.json")
+            log1 = os.path.join(tmp, "first.log")
+            log2 = os.path.join(tmp, "second.log")
+            for p in (log1, log2):
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write("line\n")
+
+            root = tk.Tk()
+            root.withdraw()
+            app = MainWindow(root, parse_args(["--config", cfg_path, log1, log2]))
+            try:
+                app.select_tab(0)
+                p1 = app._tab_pills[1]
+                close_lbl = p1.winfo_children()[2]
+
+                # Hover highlights inactive tab
+                app._on_tab_enter(p1)
+                self.assertEqual(app._hovered_tab_index, 1)
+                self.assertEqual(p1.cget("bg"), app.palette.bg_elevated)
+
+                # Close button hover highlights in error/selection colors and restores on leave
+                app._on_close_enter(close_lbl)
+                self.assertEqual(close_lbl.cget("fg"), app.palette.status_error)
+                self.assertEqual(close_lbl.cget("bg"), app.palette.selection_bg)
+                app._on_close_leave(p1, close_lbl)
+                self.assertEqual(close_lbl.cget("fg"), app.palette.fg_muted)
+
+                # Tooltip shows full file path and hides cleanly
+                app._show_tab_tooltip(p1)
+                self.assertIsNotNone(app._tab_tooltip_win)
+                app._hide_tab_tooltip()
+                self.assertIsNone(app._tab_tooltip_win)
+
+                # Middle-click closes tab
+                self.assertTrue(bool(p1.bind("<Button-2>")))
+                app._close_tab_by_pill(p1)
+                self.assertEqual(len(app.tabs), 1)
+                self.assertEqual(os.path.basename(app.tabs[0].file_path), "first.log")
             finally:
                 app._on_close_app()
 

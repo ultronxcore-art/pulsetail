@@ -50,6 +50,16 @@ class MainWindow:
         self._drag_tab_index: Optional[int] = None
         self._drag_start_x: int = 0
         self._dragging_tab: bool = False
+        self._tab_anim_job: Optional[str] = None
+        self._drag_widths: List[int] = []
+        self._drag_pill_start_x: float = 0.0
+        self._drag_pill_y: int = 3
+        self._drag_pill_h: int = 20
+        self._pill_current_x: dict[tk.Widget, float] = {}
+        self._hovered_tab_index: Optional[int] = None
+        self._tab_leave_job: Optional[str] = None
+        self._tab_tooltip_job: Optional[str] = None
+        self._tab_tooltip_win: Optional[tk.Toplevel] = None
         self._poll_job: Optional[str] = None
         self._drop_job: Optional[str] = None
         self._startup_update_job: Optional[str] = None
@@ -579,15 +589,23 @@ class MainWindow:
         if not (0 <= index < len(self.tabs)):
             return
         self._cancel_status_flash()
-        if 0 <= self.active_index < len(self.tabs):
-            self.tabs[self.active_index].pack_forget()
+        prev_index = self.active_index
+        if 0 <= prev_index < len(self.tabs) and prev_index != index:
+            self.tabs[prev_index].pack_forget()
         self.active_index = index
         active = self.tabs[index]
-        active.pack(fill=tk.BOTH, expand=True)
+        if prev_index != index:
+            active.pack(fill=tk.BOTH, expand=True)
         # Clear "changed" indicator once viewed.
         if active.status == FileStatus.CHANGED:
             active.status = FileStatus.UNCHANGED
-        self._render_tab_strip()
+        if len(self._tab_pills) == len(self.tabs):
+            if 0 <= prev_index < len(self._tab_pills) and prev_index != index:
+                self._style_tab_pill(prev_index, state="normal")
+            self._style_tab_pill(index, state="normal")
+            self._refresh_tab_dots()
+        else:
+            self._render_tab_strip()
         self._sync_controls_from_active()
 
     def move_tab(self, from_index: int, to_index: int, rerender: bool = True) -> bool:
@@ -659,6 +677,10 @@ class MainWindow:
         self._sync_controls_from_active()
 
     def _render_tab_strip(self) -> None:
+        self._cancel_tab_animation()
+        self._hide_tab_tooltip()
+        self._hovered_tab_index = None
+        self.tab_strip.pack_propagate(True)
         for child in self.tab_strip.winfo_children():
             child.destroy()
         self._tab_pills = []
@@ -715,12 +737,227 @@ class MainWindow:
                 widget.bind("<B1-Motion>", self._on_tab_drag)
                 widget.bind("<ButtonRelease-1>", self._on_tab_release)
                 widget.bind("<Button-3>", lambda e, p=pill: self._show_tab_context_menu(e, self._tab_pills.index(p)))
-            close_lbl.bind("<Button-1>", lambda _e, p=pill: self.close_tab(self._tab_pills.index(p)))
+            for widget in (pill, dot, lbl, close_lbl):
+                widget.bind("<Button-2>", lambda _e, p=pill: self._close_tab_by_pill(p))
+                widget.bind("<Enter>", lambda _e, p=pill: self._on_tab_enter(p))
+                widget.bind("<Leave>", lambda _e, p=pill: self._on_tab_leave(p))
+            close_lbl.bind("<Button-1>", lambda _e, p=pill: self._close_tab_by_pill(p))
+            close_lbl.bind("<Enter>", lambda _e, c=close_lbl: self._on_close_enter(c), add="+")
+            close_lbl.bind("<Leave>", lambda _e, p=pill, c=close_lbl: self._on_close_leave(p, c), add="+")
+
+    def _close_tab_by_pill(self, pill: tk.Frame) -> None:
+        self._hide_tab_tooltip()
+        if pill in self._tab_pills:
+            self.close_tab(self._tab_pills.index(pill))
+
+    def _cancel_tab_leave(self) -> None:
+        if self._tab_leave_job is not None:
+            try:
+                self.root.after_cancel(self._tab_leave_job)
+            except tk.TclError:
+                pass
+            self._tab_leave_job = None
+
+    def _hide_tab_tooltip(self) -> None:
+        if self._tab_tooltip_job is not None:
+            try:
+                self.root.after_cancel(self._tab_tooltip_job)
+            except tk.TclError:
+                pass
+            self._tab_tooltip_job = None
+        if self._tab_tooltip_win is not None:
+            try:
+                self._tab_tooltip_win.destroy()
+            except tk.TclError:
+                pass
+            self._tab_tooltip_win = None
+
+    def _show_tab_tooltip(self, pill: tk.Frame) -> None:
+        self._tab_tooltip_job = None
+        if self._dragging_tab or self._drag_tab_index is not None:
+            return
+        if pill not in self._tab_pills or not pill.winfo_exists():
+            return
+        idx = self._tab_pills.index(pill)
+        if not (0 <= idx < len(self.tabs)):
+            return
+        full_path = self.tabs[idx].file_path
+        if not full_path:
+            return
+        self._hide_tab_tooltip()
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        try:
+            win.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        frame = tk.Frame(
+            win,
+            bg=self.palette.bg_elevated,
+            highlightthickness=1,
+            highlightbackground=self.palette.border,
+            padx=8,
+            pady=4,
+        )
+        frame.pack()
+        tk.Label(
+            frame,
+            text=full_path,
+            bg=self.palette.bg_elevated,
+            fg=self.palette.fg_primary,
+            font=("Segoe UI", 8),
+        ).pack()
+        x = pill.winfo_rootx()
+        y = pill.winfo_rooty() + pill.winfo_height() + 4
+        win.geometry(f"+{x}+{y}")
+        self._tab_tooltip_win = win
+
+    def _on_tab_enter(self, pill: tk.Frame) -> None:
+        self._cancel_tab_leave()
+        if self._dragging_tab or self._drag_tab_index is not None:
+            return
+        if pill not in self._tab_pills:
+            return
+        idx = self._tab_pills.index(pill)
+        if self._hovered_tab_index is not None and self._hovered_tab_index != idx:
+            self._style_tab_pill(self._hovered_tab_index, state="normal")
+            self._hide_tab_tooltip()
+        self._hovered_tab_index = idx
+        self._style_tab_pill(idx, state="hover")
+        if self._tab_tooltip_job is None and self._tab_tooltip_win is None:
+            self._tab_tooltip_job = self.root.after(450, lambda p=pill: self._show_tab_tooltip(p))
+
+    def _on_tab_leave(self, pill: tk.Frame) -> None:
+        self._cancel_tab_leave()
+        if self._dragging_tab or self._drag_tab_index is not None:
+            return
+        def _finish_leave() -> None:
+            self._tab_leave_job = None
+            if pill in self._tab_pills:
+                idx = self._tab_pills.index(pill)
+                if self._hovered_tab_index == idx:
+                    self._hovered_tab_index = None
+                self._style_tab_pill(idx, state="normal")
+            self._hide_tab_tooltip()
+        self._tab_leave_job = self.root.after(20, _finish_leave)
+
+    def _on_close_enter(self, close_lbl: tk.Label) -> None:
+        if self._dragging_tab or self._drag_tab_index is not None:
+            return
+        close_lbl.configure(fg=self.palette.status_error, bg=self.palette.selection_bg)
+
+    def _on_close_leave(self, pill: tk.Frame, close_lbl: tk.Label) -> None:
+        if self._dragging_tab or self._drag_tab_index is not None:
+            return
+        bg = pill.cget("bg") if pill.winfo_exists() else self.palette.bg_surface
+        close_lbl.configure(fg=self.palette.fg_muted, bg=bg)
+
+    def _style_tab_pill(self, index: int, state: str = "normal") -> None:
+        """Update visual styling and cursor of a tab pill for normal, hover, pressed, or dragging state."""
+        if not (0 <= index < len(self._tab_pills)):
+            return
+        pill = self._tab_pills[index]
+        is_active = index == self.active_index
+        if state in ("pressed", "dragging"):
+            bg = self.palette.selection_bg
+            border = self.palette.accent
+            fg = self.palette.selection_fg
+            cursor = "fleur" if state == "dragging" else "hand2"
+        elif state == "hover":
+            bg = self.palette.bg_elevated
+            border = self.palette.accent if is_active else self.palette.border
+            fg = self.palette.fg_primary
+            cursor = ""
+        else:
+            bg = self.palette.bg_elevated if is_active else self.palette.bg_surface
+            border = (
+                self.palette.accent
+                if is_active and self.palette.name != "light"
+                else self.palette.border
+            )
+            fg = self.palette.fg_primary if is_active else self.palette.fg_muted
+            cursor = ""
+
+        pill.configure(bg=bg, highlightbackground=border, cursor=cursor)
+        children = pill.winfo_children()
+        # children order: dot (0), lbl (1), close_lbl (2)
+        if len(children) >= 1:
+            children[0].configure(bg=bg, cursor=cursor)
+        if len(children) >= 2:
+            lbl_cursor = cursor if state == "dragging" else "hand2"
+            lbl_font = ("Segoe UI", 9, "bold" if is_active else "normal")
+            children[1].configure(bg=bg, fg=fg, cursor=lbl_cursor, font=lbl_font)
+        if len(children) >= 3:
+            close_cursor = cursor if state == "dragging" else "hand2"
+            close_fg = fg if state in ("pressed", "dragging") else self.palette.fg_muted
+            children[2].configure(bg=bg, fg=close_fg, cursor=close_cursor)
+
+    def _cancel_tab_animation(self) -> None:
+        if self._tab_anim_job is not None:
+            try:
+                self.root.after_cancel(self._tab_anim_job)
+            except tk.TclError:
+                pass
+            self._tab_anim_job = None
+
+    @staticmethod
+    def _compute_tab_slot_xs(widths: List[int], gap: int = 3) -> List[float]:
+        x = float(gap)
+        slots: List[float] = []
+        for w in widths:
+            slots.append(x)
+            x += w + gap
+        return slots
+
+    def _animate_tab_pills(
+        self,
+        targets: dict[tk.Widget, float],
+        on_done: Optional[callable] = None,
+        step: int = 0,
+        total_steps: int = 7,
+    ) -> None:
+        self._cancel_tab_animation()
+        if not targets:
+            if on_done is not None:
+                on_done()
+            return
+
+        # Ease-out cubic interpolation for smooth Chrome-like sliding
+        t = min(1.0, (step + 1) / total_steps)
+        eased = 1.0 - (1.0 - t) ** 3
+
+        if step == 0:
+            self._anim_starts = {
+                w: self._pill_current_x.get(w, float(w.winfo_x())) for w in targets
+            }
+
+        for widget, target_x in targets.items():
+            if not widget.winfo_exists():
+                continue
+            start_x = self._anim_starts.get(widget, target_x)
+            cur_x = start_x + (target_x - start_x) * eased
+            self._pill_current_x[widget] = cur_x
+            widget.place_configure(x=round(cur_x))
+
+        if step + 1 < total_steps:
+            self._tab_anim_job = self.root.after(
+                16,
+                lambda: self._animate_tab_pills(targets, on_done=on_done, step=step + 1, total_steps=total_steps),
+            )
+        else:
+            self._tab_anim_job = None
+            if on_done is not None:
+                on_done()
 
     def _on_tab_press(self, event: tk.Event, index: int) -> None:
+        self._cancel_tab_animation()
+        self._cancel_tab_leave()
+        self._hide_tab_tooltip()
         self._drag_tab_index = index
         self._drag_start_x = event.x_root
         self._dragging_tab = False
+        if len(self.tabs) >= 2:
+            self._style_tab_pill(index, state="pressed")
 
     def _on_tab_drag(self, event: tk.Event) -> None:
         if self._drag_tab_index is None or len(self.tabs) < 2:
@@ -730,24 +967,74 @@ class MainWindow:
                 return
             self._dragging_tab = True
             self.root.configure(cursor="fleur")
+            self._style_tab_pill(self._drag_tab_index, state="dragging")
+            self.tab_strip.update_idletasks()
+
+            strip_h = max(self.tab_strip.winfo_height(), 24)
+            self.tab_strip.configure(height=strip_h)
+            self.tab_strip.pack_propagate(False)
+
+            self._drag_widths = [max(int(p.winfo_width()), 24) for p in self._tab_pills]
+            first_pill = self._tab_pills[0]
+            self._drag_pill_y = max(0, int(first_pill.winfo_y())) if first_pill.winfo_y() > 0 else 3
+            self._drag_pill_h = max(int(first_pill.winfo_height()), 18)
+            slot_xs = self._compute_tab_slot_xs(self._drag_widths)
+            self._drag_pill_start_x = slot_xs[self._drag_tab_index]
+            self._pill_current_x = {}
+
+            for i, p in enumerate(self._tab_pills):
+                p.pack_forget()
+                p.place(x=round(slot_xs[i]), y=self._drag_pill_y, width=self._drag_widths[i], height=self._drag_pill_h)
+                self._pill_current_x[p] = slot_xs[i]
+            self._tab_pills[self._drag_tab_index].lift()
+
         curr = self._drag_tab_index
+        dragged_pill = self._tab_pills[curr]
+        dragged_w = self._drag_widths[curr]
+        total_w = sum(self._drag_widths) + 3 * (len(self._drag_widths) + 1)
+        max_x = max(3, max(self.tab_strip.winfo_width(), total_w) - dragged_w - 3)
+        dx = event.x_root - self._drag_start_x
+        new_x = max(3.0, min(float(max_x), self._drag_pill_start_x + dx))
+
+        dragged_pill.place_configure(x=round(new_x))
+        self._pill_current_x[dragged_pill] = new_x
+
+        slot_xs = self._compute_tab_slot_xs(self._drag_widths)
+        drag_center = new_x + (dragged_w / 2.0)
         target = sum(
             1
-            for idx, pill in enumerate(self._tab_pills)
-            if idx != curr and event.x_root > pill.winfo_rootx() + (pill.winfo_width() / 2)
+            for idx in range(len(self._tab_pills))
+            if idx != curr and drag_center > slot_xs[idx] + (self._drag_widths[idx] / 2.0)
         )
+
         if target != curr:
             self.move_tab(curr, target, rerender=False)
             pill = self._tab_pills.pop(curr)
             self._tab_pills.insert(target, pill)
             dot = self._tab_dots.pop(curr)
             self._tab_dots.insert(target, dot)
-            for p in self._tab_pills:
-                p.pack_forget()
-            for p in self._tab_pills:
-                p.pack(side=tk.LEFT, padx=(3, 0), pady=(3, 3))
-            self.tab_strip.update_idletasks()
+            w = self._drag_widths.pop(curr)
+            self._drag_widths.insert(target, w)
             self._drag_tab_index = target
+
+            new_slots = self._compute_tab_slot_xs(self._drag_widths)
+            anim_targets = {
+                self._tab_pills[i]: new_slots[i]
+                for i in range(len(self._tab_pills))
+                if i != target
+            }
+            self._animate_tab_pills(anim_targets)
+
+    def _finish_tab_drag(self) -> None:
+        self._cancel_tab_animation()
+        for i, pill in enumerate(self._tab_pills):
+            if not pill.winfo_exists():
+                continue
+            pill.place_forget()
+            pill.pack(side=tk.LEFT, padx=(3, 0), pady=(3, 3))
+            self._style_tab_pill(i, state="normal")
+        self.tab_strip.pack_propagate(True)
+        self._refresh_tab_dots()
 
     def _on_tab_release(self, _event: tk.Event) -> None:
         if self._drag_tab_index is None:
@@ -758,9 +1045,23 @@ class MainWindow:
         self._dragging_tab = False
         self.root.configure(cursor="")
         if was_dragging:
-            self._render_tab_strip()
+            if 0 <= idx < len(self._tab_pills) and self._drag_widths:
+                slot_xs = self._compute_tab_slot_xs(self._drag_widths)
+                dragged_pill = self._tab_pills[idx]
+                target_x = slot_xs[idx]
+                cur_x = self._pill_current_x.get(dragged_pill, target_x)
+                if abs(cur_x - target_x) > 1.5:
+                    self._animate_tab_pills(
+                        {dragged_pill: target_x},
+                        on_done=self._finish_tab_drag,
+                        total_steps=5,
+                    )
+                    return
+            self._finish_tab_drag()
         elif idx != self.active_index:
             self.select_tab(idx)
+        else:
+            self._style_tab_pill(idx, state="normal")
 
     def _refresh_tab_dots(self) -> None:
         dots = getattr(self, "_tab_dots", [])
