@@ -25,7 +25,7 @@ from pulsetail.models import (
 from pulsetail.preferences import PreferencesManager
 from pulsetail.search import SearchQuery, compile_search_matcher
 from pulsetail.tailer import LogFileReader
-from pulsetail.ui.dialogs import HighlightingDialog, OptionsDialog
+from pulsetail.ui.dialogs import HighlightingDialog, SplitViewDialog, OptionsDialog
 from pulsetail.ui.log_view import LogViewerTab
 from pulsetail.ui.main_window import MainWindow
 from pulsetail.ui.search_bar import SearchBar
@@ -382,6 +382,99 @@ class TestMainWindowSmoke(unittest.TestCase):
             self.assertFalse(bool(app.update_banner.winfo_manager()))
             app._on_close_app()
 
+    def test_split_view_horizontal_vertical_focus_swap_and_close(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "cfg.json")
+            log1 = os.path.join(tmp, "one.log")
+            log2 = os.path.join(tmp, "two.log")
+            log3 = os.path.join(tmp, "three.log")
+            for p in (log1, log2, log3):
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(f"INFO {os.path.basename(p)}\n")
+
+            root = tk.Tk()
+            root.withdraw()
+            app = MainWindow(root, parse_args(["--config", cfg_path, log1]))
+
+            # Fewer than 2 tabs cannot enter split mode
+            app.set_split_mode("horizontal")
+            self.assertEqual(app.split_mode, "none")
+
+            app.open_file(log2, activate=False)
+            app.open_file(log3, activate=False)
+
+            app.set_split_mode("horizontal")
+            self.assertEqual(app.split_mode, "horizontal")
+            self.assertEqual(app.split_indices, [0, 1])
+            self.assertEqual(app.focused_pane, 0)
+            self.assertEqual(len(app.split_paned.panes()), 2)
+
+            # Focus second pane by clicking it
+            app._on_tab_focused(app.tabs[1])
+            self.assertEqual(app.focused_pane, 1)
+            self.assertEqual(app.active_index, 1)
+
+            # Selecting tab 2 (outside the split pair) shows tab 2 full-width while preserving the pair
+            app.select_tab(2)
+            self.assertEqual(app.split_mode, "horizontal")
+            self.assertEqual(app.active_index, 2)
+            self.assertEqual(len(app.split_paned.panes()), 0)
+
+            # Switching back to tab 0 restores the split view
+            app.select_tab(0)
+            self.assertEqual(len(app.split_paned.panes()), 2)
+
+            # Opening split with non-adjacent tab (0 and 2) moves tab 2 next to tab 0
+            app.set_split_mode("none")
+            app.set_split_mode("horizontal", primary_index=0, secondary_index=2)
+            self.assertEqual(app.split_indices, [0, 1])
+
+            # Switch to vertical split and swap panes
+            app.set_split_mode("vertical")
+            self.assertEqual(app.split_mode, "vertical")
+            self.assertEqual(str(app.split_paned.cget("orient")), "vertical")
+            app.swap_split_panes()
+            self.assertEqual(app.split_indices, [1, 0])
+            self.assertEqual(app.focused_pane, 1)
+            self.assertEqual(app.active_index, 0)
+
+            # Closing down to 1 tab exits split mode cleanly
+            app.close_tab(2)
+            self.assertEqual(app.split_mode, "vertical")
+            app.close_tab(1)
+            self.assertEqual(app.split_mode, "none")
+            self.assertEqual(len(app.split_paned.panes()), 0)
+            app._on_close_app()
+
+    def test_split_view_dialog_validation_and_apply(self) -> None:
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(lambda: root.destroy() if root.winfo_exists() else None)
+
+        applied: list[tuple[int, int, str]] = []
+        dlg = SplitViewDialog(
+            root,
+            ["1. web.log", "2. sql.log", "3. py.log"],
+            0,
+            1,
+            get_palette("light"),
+            lambda p, s, m: applied.append((p, s, m)),
+        )
+        self.addCleanup(lambda: dlg.destroy() if dlg.winfo_exists() else None)
+
+        # Selecting the same tab in both panes is blocked
+        dlg.pane2_combo.current(0)
+        with mock.patch("pulsetail.ui.dialogs.messagebox.showwarning") as mock_warn:
+            dlg._apply()
+            mock_warn.assert_called_once()
+        self.assertEqual(applied, [])
+
+        # Selecting two distinct tabs applies layout
+        dlg.pane2_combo.current(2)
+        dlg.mode_var.set("vertical")
+        dlg._apply()
+        self.assertEqual(applied, [(0, 2, "vertical")])
+
     def test_search_and_filter_shortcuts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             log_path = os.path.join(tmp, "search.log")
@@ -550,6 +643,7 @@ class TestMainWindowSmoke(unittest.TestCase):
                     "Move Left",
                     "Move Right",
                     "Assign Group",
+                    "Open in Split View",
                     "Close",
                     "Close Others",
                     "Close All",

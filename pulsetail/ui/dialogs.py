@@ -1206,3 +1206,74 @@ class QuickTabSwitcherDialog(tk.Toplevel):
             tab_idx = self._filtered_indices[idx]
             self.destroy()
             self._on_select(tab_idx)
+
+
+class SplitViewDialog(tk.Toplevel):
+    """Dialog to choose two tabs and layout orientation for Split View."""
+
+    def __init__(
+        self,
+        parent: tk.Tk,
+        tab_labels: List[str],
+        primary_index: int,
+        secondary_index: int,
+        palette: ThemePalette,
+        on_apply: Callable[[int, int, str], None],
+    ) -> None:
+        super().__init__(parent)
+        self.withdraw()
+        self.title("Split View — PulseTail")
+        self.transient(parent)
+        self.resizable(False, False)
+        self.configure(bg=palette.bg_root)
+
+        self.tab_labels = tab_labels
+        self.on_apply = on_apply
+
+        container = ttk.Frame(self, padding=14)
+        container.pack(fill=tk.BOTH, expand=True)
+        container.columnconfigure(1, weight=1)
+
+        ttk.Label(container, text="Pane 1 (Left / Top):").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=4)
+        self.pane1_combo = ttk.Combobox(container, values=tab_labels, state="readonly", width=34)
+        self.pane1_combo.grid(row=0, column=1, sticky="ew", pady=4)
+        self.pane1_combo.current(max(0, min(primary_index, len(tab_labels) - 1)))
+
+        ttk.Label(container, text="Pane 2 (Right / Bottom):").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=4)
+        self.pane2_combo = ttk.Combobox(container, values=tab_labels, state="readonly", width=34)
+        self.pane2_combo.grid(row=1, column=1, sticky="ew", pady=4)
+        self.pane2_combo.current(max(0, min(secondary_index, len(tab_labels) - 1)))
+
+        ttk.Label(container, text="Layout:").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=(8, 4))
+        layout_row = ttk.Frame(container)
+        layout_row.grid(row=2, column=1, sticky="w", pady=(8, 4))
+        self.mode_var = tk.StringVar(value="horizontal")
+        ttk.Radiobutton(layout_row, text="Side by Side", variable=self.mode_var, value="horizontal").pack(
+            side=tk.LEFT, padx=(0, 12)
+        )
+        ttk.Radiobutton(layout_row, text="Top & Bottom", variable=self.mode_var, value="vertical").pack(
+            side=tk.LEFT
+        )
+
+        btn_row = ttk.Frame(container)
+        btn_row.grid(row=3, column=0, columnspan=2, sticky="e", pady=(14, 0))
+        ttk.Button(btn_row, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(btn_row, text="Split", style="Accent.TButton", command=self._apply).pack(side=tk.RIGHT)
+
+        self.bind("<Return>", lambda _e: self._apply())
+        self.bind("<Escape>", lambda _e: self.destroy())
+        _finalize_dialog(self, parent, palette, 430, 185, grab=True)
+
+    def _apply(self) -> None:
+        idx1 = self.pane1_combo.current()
+        idx2 = self.pane2_combo.current()
+        if idx1 == idx2:
+            messagebox.showwarning(
+                "Same Tab Selected",
+                "Please choose two different tabs for Split View.",
+                parent=self,
+            )
+            return
+        mode = self.mode_var.get()
+        self.destroy()
+        self.on_apply(idx1, idx2, mode)

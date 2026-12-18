@@ -27,6 +27,7 @@ from .dialogs import (
     HighlightingDialog,
     OptionsDialog,
     QuickTabSwitcherDialog,
+    SplitViewDialog,
     TabGroupDialog,
     UpdateDialog,
     UpdateStatusDialog,
@@ -49,6 +50,9 @@ class MainWindow:
 
         self.tabs: List[LogViewerTab] = []
         self.active_index: int = -1
+        self.split_mode: str = "none"
+        self.split_indices: List[int] = [-1, -1]
+        self.focused_pane: int = 0
         self._tab_pills: List[tk.Frame] = []
         self._visible_tab_indices: List[int] = []
         self._tab_pill_widgets: List[Tuple[tk.Frame, tk.Label, tk.Label, tk.Label]] = []
@@ -275,6 +279,11 @@ class MainWindow:
         view_menu.add_command(label="1 Top Third", command=lambda: self._tile_vertical_slice(0, 3))
         view_menu.add_command(label="2 Middle Third", command=lambda: self._tile_vertical_slice(1, 3))
         view_menu.add_command(label="3 Bottom Third", command=lambda: self._tile_vertical_slice(2, 3))
+        view_menu.add_separator()
+        view_menu.add_command(label="Split Side by Side", command=lambda: self.set_split_mode("horizontal"))
+        view_menu.add_command(label="Split Top & Bottom", command=lambda: self.set_split_mode("vertical"))
+        view_menu.add_command(label="Swap Split Panes", command=self.swap_split_panes)
+        view_menu.add_command(label="Close Split", command=lambda: self.set_split_mode("none"))
         self.menubar.add_cascade(label="View", menu=view_menu)
 
         # Preferences
@@ -430,7 +439,11 @@ class MainWindow:
         ).pack(side=tk.LEFT, padx=(0, 2))
         ttk.Button(
             self.toolbar, text="Highlighting", style="Tool.TButton", command=self._open_highlighting_dialog
-        ).pack(side=tk.LEFT, padx=(0, 4))
+        ).pack(side=tk.LEFT, padx=(0, 2))
+        self.split_btn = ttk.Button(
+            self.toolbar, text="Split", style="Tool.TButton", command=self._toggle_split_view
+        )
+        self.split_btn.pack(side=tk.LEFT, padx=(0, 4))
 
         self.follow_chk = ttk.Checkbutton(
             self.toolbar,
@@ -500,6 +513,14 @@ class MainWindow:
         self.group_strip = tk.Frame(self.workspace, bg=self.palette.bg_surface, height=24)
         self.tab_strip = tk.Frame(self.workspace, bg=self.palette.bg_surface, height=24)
         self.content_area = ttk.Frame(self.workspace)
+        self.split_paned = tk.PanedWindow(
+            self.content_area,
+            orient=tk.HORIZONTAL,
+            sashwidth=5,
+            borderwidth=0,
+            relief="flat",
+            bg=self.palette.border,
+        )
         self._pack_tab_strip()
 
         # Minimal neutral empty canvas when no file is open
@@ -623,6 +644,7 @@ class MainWindow:
             on_state_change=self._sync_controls_from_active,
             on_copy=self._show_transient_status,
         )
+        tab.on_focus = lambda t=tab: self._on_tab_focused(t)
         resolved_encoding = (
             encoding
             if encoding is not None
@@ -647,16 +669,27 @@ class MainWindow:
             return
         self._cancel_status_flash()
         prev_index = self.active_index
-        if 0 <= prev_index < len(self.tabs) and prev_index != index:
-            self.tabs[prev_index].pack_forget()
-        self.active_index = index
-        active = self.tabs[index]
-        if prev_index != index:
-            active.pack(fill=tk.BOTH, expand=True)
+        if self.split_mode != "none" and len(self.tabs) >= 2:
+            if index in self.split_indices:
+                self.focused_pane = self.split_indices.index(index)
+            self.active_index = index
+            self._layout_content_panes()
+        else:
+            if 0 <= prev_index < len(self.tabs) and prev_index != index:
+                self.tabs[prev_index].pack_forget()
+            self.active_index = index
+            self.split_indices = [index, -1]
+            self.focused_pane = 0
+            if prev_index != index:
+                self.tabs[index].pack(fill=tk.BOTH, expand=True)
+        active = self.tabs[self.active_index]
         # Clear "changed" indicator once viewed.
         if active.status == FileStatus.CHANGED:
             active.status = FileStatus.UNCHANGED
-        if len(self._tab_pills) == len(self._visible_tab_indices):
+        if (
+            self.split_mode == "none"
+            and len(self._tab_pills) == len(self._visible_tab_indices)
+        ):
             if 0 <= prev_index < len(self.tabs) and prev_index != index and prev_index in self._visible_tab_indices:
                 self._style_tab_pill(self._visible_tab_indices.index(prev_index), state="normal")
             if index in self._visible_tab_indices:
@@ -665,6 +698,168 @@ class MainWindow:
         else:
             self._render_tab_strip()
         self._sync_controls_from_active()
+
+    def _on_tab_focused(self, tab: LogViewerTab) -> None:
+        if self.split_mode == "none" or tab not in self.tabs:
+            return
+        idx = self.tabs.index(tab)
+        if idx == self.split_indices[0] and self.focused_pane != 0:
+            self.focused_pane = 0
+        elif idx == self.split_indices[1] and self.focused_pane != 1:
+            self.focused_pane = 1
+        else:
+            return
+        self.active_index = idx
+        self._layout_content_panes()
+        self._render_tab_strip()
+        self._sync_controls_from_active()
+
+    def _toggle_split_view(self) -> None:
+        if self.split_mode != "none":
+            self.set_split_mode("none")
+            return
+        if len(self.tabs) < 2:
+            self._show_transient_status("Open at least 2 files to use Split View.")
+            return
+        labels = [f"{i + 1}. {os.path.basename(t.file_path)}" for i, t in enumerate(self.tabs)]
+        primary = self.active_index if 0 <= self.active_index < len(self.tabs) else 0
+        secondary = (primary + 1) % len(self.tabs)
+        SplitViewDialog(
+            self.root,
+            labels,
+            primary,
+            secondary,
+            self.palette,
+            lambda p, s, m: self.set_split_mode(m, secondary_index=s, primary_index=p),
+        )
+
+    def set_split_mode(
+        self,
+        mode: str,
+        secondary_index: Optional[int] = None,
+        primary_index: Optional[int] = None,
+    ) -> None:
+        if mode not in ("none", "horizontal", "vertical"):
+            return
+        if mode == "none":
+            self.split_mode = "none"
+            self.focused_pane = 0
+            self.split_indices = [self.active_index, -1]
+            self._layout_content_panes()
+            self._render_tab_strip()
+            self._sync_controls_from_active()
+            return
+        if len(self.tabs) < 2:
+            self._show_transient_status("Open at least 2 files to use Split View.")
+            return
+        if (
+            self.split_mode != "none"
+            and secondary_index is None
+            and primary_index is None
+            and 0 <= self.split_indices[0] < len(self.tabs)
+            and 0 <= self.split_indices[1] < len(self.tabs)
+            and self.split_indices[0] != self.split_indices[1]
+        ):
+            self.split_mode = mode
+            self.active_index = self.split_indices[self.focused_pane]
+            self._layout_content_panes()
+            self._render_tab_strip()
+            self._sync_controls_from_active()
+            return
+        if primary_index is not None and 0 <= primary_index < len(self.tabs):
+            primary = primary_index
+        else:
+            primary = self.active_index if 0 <= self.active_index < len(self.tabs) else 0
+        if (
+            secondary_index is not None
+            and 0 <= secondary_index < len(self.tabs)
+            and secondary_index != primary
+        ):
+            secondary = secondary_index
+        elif (
+            self.split_mode != "none"
+            and 0 <= self.split_indices[1] < len(self.tabs)
+            and self.split_indices[1] != primary
+        ):
+            secondary = self.split_indices[1]
+        else:
+            secondary = (primary + 1) % len(self.tabs)
+        if secondary != primary + 1:
+            target = primary + 1 if secondary > primary else primary
+            self.move_tab(secondary, target, rerender=False)
+            if secondary < primary:
+                primary -= 1
+            secondary = target
+        self.split_mode = mode
+        self.split_indices = [primary, secondary]
+        self.focused_pane = 0
+        self.active_index = primary
+        self._layout_content_panes()
+        self._render_tab_strip()
+        self._sync_controls_from_active()
+
+    def swap_split_panes(self) -> None:
+        if self.split_mode == "none" or len(self.tabs) < 2:
+            return
+        self.split_indices[0], self.split_indices[1] = (
+            self.split_indices[1],
+            self.split_indices[0],
+        )
+        self.focused_pane = 1 - self.focused_pane
+        self.active_index = self.split_indices[self.focused_pane]
+        self._layout_content_panes()
+        self._render_tab_strip()
+        self._sync_controls_from_active()
+
+    def _layout_content_panes(self) -> None:
+        for pane in list(self.split_paned.panes()):
+            self.split_paned.forget(pane)
+        self.split_paned.pack_forget()
+        for tab in self.tabs:
+            tab.pack_forget()
+            tab.set_pane_focus(None)
+
+        if not self.tabs:
+            self.split_mode = "none"
+            self.split_indices = [-1, -1]
+            self.focused_pane = 0
+            self.active_index = -1
+            return
+
+        if self.split_mode == "none" or len(self.tabs) < 2:
+            self.split_mode = "none"
+            if not (0 <= self.active_index < len(self.tabs)):
+                self.active_index = 0
+            self.split_indices = [self.active_index, -1]
+            self.focused_pane = 0
+            self.tabs[self.active_index].pack(fill=tk.BOTH, expand=True)
+            return
+
+        p0, p1 = self.split_indices
+        if not (0 <= p0 < len(self.tabs)):
+            p0 = 0
+        if not (0 <= p1 < len(self.tabs)) or p1 == p0:
+            p1 = (p0 + 1) % len(self.tabs)
+        self.split_indices = [p0, p1]
+
+        if self.active_index not in self.split_indices:
+            # Viewing a tab outside the split pair shows it full-width while keeping the pair intact.
+            if not (0 <= self.active_index < len(self.tabs)):
+                self.active_index = p0
+            self.tabs[self.active_index].pack(fill=tk.BOTH, expand=True)
+            return
+
+        self.focused_pane = self.split_indices.index(self.active_index)
+
+        orient = tk.HORIZONTAL if self.split_mode == "horizontal" else tk.VERTICAL
+        self.split_paned.configure(orient=orient, bg=self.palette.border)
+        self.split_paned.pack(fill=tk.BOTH, expand=True)
+        t0 = self.tabs[p0]
+        t1 = self.tabs[p1]
+        t0.set_pane_focus(self.focused_pane == 0)
+        t1.set_pane_focus(self.focused_pane == 1)
+        self.split_paned.add(t0, stretch="always")
+        self.split_paned.add(t1, stretch="always")
 
     def move_tab(self, from_index: int, to_index: int, rerender: bool = True) -> bool:
         if not (0 <= from_index < len(self.tabs) and 0 <= to_index < len(self.tabs)):
@@ -679,6 +874,14 @@ class MainWindow:
             self.active_index -= 1
         elif to_index <= self.active_index < from_index:
             self.active_index += 1
+        for slot in range(2):
+            idx = self.split_indices[slot]
+            if idx == from_index:
+                self.split_indices[slot] = to_index
+            elif from_index < idx <= to_index:
+                self.split_indices[slot] -= 1
+            elif to_index <= idx < from_index:
+                self.split_indices[slot] += 1
         if rerender:
             self._render_tab_strip()
         return True
@@ -697,11 +900,33 @@ class MainWindow:
         tab = self.tabs.pop(index)
         tab.destroy()
         if not self.tabs:
+            self.split_mode = "none"
+            self.split_indices = [-1, -1]
+            self.focused_pane = 0
             self.active_index = -1
+            self._layout_content_panes()
+        elif self.split_mode != "none" and len(self.tabs) >= 2:
+            for slot in range(2):
+                idx = self.split_indices[slot]
+                if idx == index:
+                    other = self.split_indices[1 - slot]
+                    if other > index:
+                        other -= 1
+                    candidate = min(index, len(self.tabs) - 1)
+                    if candidate == other:
+                        candidate = (other + 1) % len(self.tabs)
+                    self.split_indices[slot] = candidate
+                elif idx > index:
+                    self.split_indices[slot] -= 1
+            self.active_index = self.split_indices[self.focused_pane]
+            self._layout_content_panes()
         else:
+            self.split_mode = "none"
+            self.focused_pane = 0
             new_idx = min(index, len(self.tabs) - 1)
             self.active_index = -1
             self.select_tab(new_idx)
+            self._layout_content_panes()
         self._pack_tab_strip()
         self._render_tab_strip()
         self._refresh_empty_state()
@@ -719,8 +944,11 @@ class MainWindow:
             if tab is not keep:
                 tab.destroy()
         self.tabs = [keep]
+        self.split_mode = "none"
+        self.split_indices = [0, -1]
+        self.focused_pane = 0
         self.active_index = 0
-        keep.pack(fill=tk.BOTH, expand=True)
+        self._layout_content_panes()
         self._pack_tab_strip()
         self._render_tab_strip()
 
@@ -728,7 +956,11 @@ class MainWindow:
         for tab in self.tabs:
             tab.destroy()
         self.tabs.clear()
+        self.split_mode = "none"
+        self.split_indices = [-1, -1]
+        self.focused_pane = 0
         self.active_index = -1
+        self._layout_content_panes()
         self._pack_tab_strip()
         self._render_tab_strip()
         self._refresh_empty_state()
@@ -943,10 +1175,11 @@ class MainWindow:
         for idx in self._visible_tab_indices:
             tab = self.tabs[idx]
             is_active = idx == self.active_index
-            bg = self.palette.bg_elevated if is_active else self.palette.bg_surface
+            is_split_peer = self.split_mode != "none" and idx in self.split_indices
+            bg = self.palette.bg_elevated if (is_active or is_split_peer) else self.palette.bg_surface
             tab_border = (
                 self.palette.accent
-                if is_active and self.palette.name != "light"
+                if (is_active or is_split_peer) and (self.palette.name != "light" or is_split_peer)
                 else self.palette.border
             )
             pill = tk.Frame(
@@ -957,7 +1190,12 @@ class MainWindow:
                 highlightthickness=1,
                 highlightbackground=tab_border,
             )
-            pill.pack(side=tk.LEFT, padx=(3, 0), pady=(3, 3))
+            is_joined_second = (
+                self.split_mode != "none"
+                and idx in self.split_indices
+                and (idx - 1) in self.split_indices
+            )
+            pill.pack(side=tk.LEFT, padx=(0 if is_joined_second else 3, 0), pady=(3, 3))
             self._tab_pills.append(pill)
 
             group_name = self._get_tab_group(tab)
@@ -975,6 +1213,18 @@ class MainWindow:
             dot = tk.Label(body, text="●", fg=dot_color, bg=bg, font=("Segoe UI", 8))
             dot.pack(side=tk.LEFT, padx=(0, 4))
             self._tab_dots.append(dot)
+
+            if is_split_peer:
+                pane_num = 1 if idx == self.split_indices[0] else 2
+                split_badge = tk.Label(
+                    body,
+                    text=f"[{pane_num}]",
+                    fg=self.palette.accent,
+                    bg=bg,
+                    font=("Segoe UI", 8, "bold"),
+                )
+                split_badge.pack(side=tk.LEFT, padx=(0, 3))
+                group_widgets.append(split_badge)
 
             name = os.path.basename(tab.file_path) or tab.file_path
             lbl = tk.Label(
@@ -1606,6 +1856,11 @@ class MainWindow:
         menu.add_cascade(label="Assign Group", menu=group_menu)
         if self.palette.name == "light":
             apply_menu_theme(group_menu, self.palette)
+        menu.add_command(
+            label="Open in Split View",
+            command=lambda: self.set_split_mode("horizontal", secondary_index=index),
+            state=tk.NORMAL if len(self.tabs) >= 2 else tk.DISABLED,
+        )
         menu.add_separator()
         menu.add_command(label="Close", command=lambda: self.close_tab(index))
         menu.add_command(label="Close Others", command=self.close_other_tabs)
@@ -2040,6 +2295,7 @@ class MainWindow:
         self._render_tab_strip()
         for tab in self.tabs:
             tab.apply_preferences(self.prefs, self.palette)
+        self._layout_content_panes()
         self._sync_controls_from_active()
 
     def _load_prefs_file(self) -> None:
