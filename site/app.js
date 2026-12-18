@@ -5,7 +5,7 @@
   const REPO_NAME = "pulsetail";
   const RELEASES_API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
   const RELEASES_FALLBACK_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
-  const DEFAULT_VERSION = "v1.0.5";
+  const DEFAULT_VERSION = "v1.0.6";
 
   // Exact ThemePalette values from pulsetail/ui/theme.py
   const THEMES = {
@@ -119,11 +119,17 @@
     }
   };
 
+  const TAB_GROUPS = {
+    Backend: "#7aa2f7",
+    Workers: "#9ece6a"
+  };
+
   const INITIAL_LOGS = {
     "app.log": {
       path: "C:\\logs\\app.log",
       encoding: "UTF-8",
       status: "unchanged",
+      group: "Backend",
       lastError: "",
       lines: [
         "2026-12-16 11:45:01,102 [12] INFO  PulseTail.Startup - Application initialized successfully",
@@ -148,6 +154,7 @@
       path: "C:\\logs\\auth-service.log",
       encoding: "UTF-8",
       status: "changed",
+      group: "Backend",
       lastError: "",
       lines: [
         "2026-12-16 13:40:12,002 [08] INFO  JwtKeys - Rotated signing key kid=k-2026-12",
@@ -160,6 +167,7 @@
       path: "C:\\logs\\worker-01.log",
       encoding: "ANSI",
       status: "error",
+      group: "Workers",
       lastError: "Access denied / rotation lock",
       lines: [
         "2026-12-16 13:44:50,110 [04] INFO  QueuePoll - Claimed batch size=25",
@@ -193,20 +201,25 @@
       releaseNotesLink: "Release notes",
       latestReleaseLabel: "Latest GitHub Release:",
       trySimBtn: "Try Live Simulator",
-      shotHeading: "Real Application Screenshots",
-      shotSub: "Inspect the real desktop app in Tokyo Night dark mode and Light mode, or compare side by side.",
+      shotHeading: "Real Application Screenshots & Demos",
+      shotSub: "Inspect the real desktop app in Tokyo Night, Light mode, or watch animated demos of Tab Groups, Ctrl+P Quick Switcher, and 9 themes.",
       btnShotDark: "Tokyo Night (Dark)",
       btnShotLight: "Light Theme (Regex)",
+      btnShotGroups: "Tab Groups & Ctrl+P (GIF)",
+      btnShotThemes: "Themes Showcase (GIF)",
       btnShotBoth: "Side by Side",
-      capDark: "Tokyo Night Theme with Live Regex Filtering",
-      capLight: "Light Theme with Live Regex Search",
+      capDark: "Tokyo Night Theme with Color-Coded Tab Groups & Live Filter",
+      capLight: "Light Theme with Color-Coded Tab Groups & Regex Search",
+      capGroups: "Animated Demo: Tab Groups Filtering & Ctrl+P Quick Switcher",
+      capThemes: "Animated Demo: Switching Across PulseTail's Built-in Themes",
       simHeading: "Interactive Browser Simulator",
-      simSub: "Faithful window replica: full-height gutter, classic scrollbars, text-width highlighting, and bottom Find/Filter bar.",
+      simSub: "Faithful window replica: color-coded tab groups, top color bars, full-height gutter, Ctrl+P Quick Switcher, and Find/Filter bar.",
       themeLabel: "Theme:",
       injectLine: "+ Simulate Log",
       streamOff: "Auto-Stream: OFF",
       streamOn: "Auto-Stream: ON",
       toggleFind: "Find (Ctrl+F)",
+      quickSwitchBtn: "Quick Switch (Ctrl+P)",
       quickFilter: "Quick presets:",
       clearFilterPreset: "Clear filter",
       themesHeading: "9 Built-in Themes + Windows DWM Chrome",
@@ -219,12 +232,18 @@
       feat2Body: "Find (Ctrl+F) or filter (Ctrl+Shift+F) with Case Sensitive (Aa) and Regex (.*) toggles while preserving original line numbers.",
       feat3Title: "Ordered Highlight Rules",
       feat3Body: "Custom foreground and background colors, Ignore Case, Invert Match, and live Regex validation with built-in ERROR and INFO defaults.",
-      feat4Title: "Multi-Tab Monitoring",
-      feat4Body: "Per-tab status dots (unchanged, changed, error), drag-and-drop tab reordering, context menus, top/bottom tab strip placement, and quick switching (Ctrl+Tab, Ctrl+1–9).",
-      feat5Title: "Native Windows Integration",
-      feat5Body: "Native WM_DROPFILES drag-and-drop, CF_HDROP real-file clipboard copy, always-on-top, and vertical window tiling presets.",
-      feat6Title: "Encoding & Release Updates",
-      feat6Body: "Per-tab UTF-8 (with cp1252 fallback), ANSI, and ASCII decoding, JSON or Windows Registry preferences, and GitHub Releases update checker.",
+      feat4Title: "Multi-Tab & Smooth Drag",
+      feat4Body: "Per-tab status dots (unchanged, changed, error), flicker-free Chrome-style tab drag reordering, hover tooltips, middle-click close, and top/bottom strip placement.",
+      feat5Title: "Color-Coded Tab Groups",
+      feat5Body: "Organize logs into color-coded groups with tinted filter pills, top color bars on tabs, drag-to-group assignment, and Chrome-style group icons.",
+      feat6Title: "Quick Switcher (Ctrl+P)",
+      feat6Body: "Jump to any open log instantly by filename, full path, or group name using Ctrl+P, plus Ctrl+Tab and Ctrl+1–9 shortcuts.",
+      feat7Title: "Native Windows Integration",
+      feat7Body: "Native WM_DROPFILES drag-and-drop, CF_HDROP real-file clipboard copy, always-on-top, and vertical window tiling presets.",
+      feat8Title: "Encoding & Preferences",
+      feat8Body: "Per-tab UTF-8 (with cp1252 fallback), ANSI, and ASCII decoding, plus JSON or Windows Registry preferences persistence.",
+      feat9Title: "In-App Auto-Updater",
+      feat9Body: "Checks GitHub Releases on startup or on demand, downloads the new PulseTail.exe, and relaunches cleanly on Windows.",
       shortcutsHeading: "Essential Shortcuts",
       colKey: "Shortcut",
       colAction: "Action",
@@ -236,7 +255,8 @@
       copiedBtn: "Copied!",
       shortcuts: [
         ["Ctrl+O", "Open log file(s)"],
-        ["Ctrl+W", "Close active tab"],
+        ["Ctrl+W / Middle-click", "Close active or clicked tab"],
+        ["Ctrl+P", "Open Quick Tab Switcher (search by name, path, or group)"],
         ["Ctrl+Tab / Ctrl+Shift+Tab", "Switch to next / previous tab"],
         ["Ctrl+Shift+Left / Right", "Move active tab left / right"],
         ["Ctrl+1 – Ctrl+9", "Jump to tab 1–9"],
@@ -267,20 +287,25 @@
       releaseNotesLink: "Notas de lançamento",
       latestReleaseLabel: "Último Release no GitHub:",
       trySimBtn: "Testar Simulador",
-      shotHeading: "Capturas Reais da Aplicação",
-      shotSub: "Explora a aplicação real em modo escuro Tokyo Night e modo Claro, ou compara lado a lado.",
+      shotHeading: "Capturas Reais & Animações",
+      shotSub: "Explora a aplicação real em Tokyo Night, modo Claro, ou vê as demonstrações animadas dos Grupos de Separadores, Ctrl+P e dos 9 temas.",
       btnShotDark: "Tokyo Night (Escuro)",
       btnShotLight: "Tema Claro (Regex)",
+      btnShotGroups: "Grupos & Ctrl+P (GIF)",
+      btnShotThemes: "Temas em Direto (GIF)",
       btnShotBoth: "Lado a Lado",
-      capDark: "Tema Tokyo Night e Filtro em Tempo Real",
-      capLight: "Tema Claro e Pesquisa Regex",
+      capDark: "Tema Tokyo Night com Grupos Coloridos e Filtro em Tempo Real",
+      capLight: "Tema Claro com Grupos Coloridos e Pesquisa Regex",
+      capGroups: "Demo Animada: Filtragem por Grupos e Quick Switcher (Ctrl+P)",
+      capThemes: "Demo Animada: Alternância entre os Temas do PulseTail",
       simHeading: "Simulador Interativo no Browser",
-      simSub: "Réplica fiel da janela: gutter a toda a altura, barras de scroll clássicas, realce só no texto e barra Find/Filter no fundo.",
+      simSub: "Réplica fiel da janela: grupos coloridos com barra no topo dos separadores, gutter a toda a altura, Quick Switcher (Ctrl+P) e barra Find/Filter.",
       themeLabel: "Tema:",
       injectLine: "+ Simular Log",
       streamOff: "Auto-Stream: OFF",
       streamOn: "Auto-Stream: ON",
       toggleFind: "Find (Ctrl+F)",
+      quickSwitchBtn: "Troca Rápida (Ctrl+P)",
       quickFilter: "Filtros rápidos:",
       clearFilterPreset: "Limpar filtro",
       themesHeading: "9 Temas Integrados + Barra Windows DWM",
@@ -293,12 +318,18 @@
       feat2Body: "Localiza (Ctrl+F) ou filtra (Ctrl+Shift+F) com suporte a maiúsculas/minúsculas (Aa) e Regex (.*), preservando os números de linha originais.",
       feat3Title: "Realce por Regras Personalizadas",
       feat3Body: "Cores personalizadas de texto e fundo, Ignore Case, Invert Match e validação de expressões regulares com regras predefinidas para ERROR e INFO.",
-      feat4Title: "Múltiplos Separadores",
-      feat4Body: "Indicadores de estado por separador (unchanged, changed, error), reordenação por arrastar-e-largar, menus de contexto, posição configurável (topo/fundo) e navegação rápida (Ctrl+Tab, Ctrl+1–9).",
-      feat5Title: "Integração Nativa Windows",
-      feat5Body: "Arrastar-e-largar nativo (WM_DROPFILES), copiar o ficheiro real para o Explorador (CF_HDROP), always-on-top e predefinições de mosaico vertical.",
-      feat6Title: "Codificação & Atualizações",
-      feat6Body: "Suporte para UTF-8 (fallback cp1252), ANSI e ASCII por separador, preferências em JSON ou Registo, e verificador via GitHub Releases.",
+      feat4Title: "Separadores & Arrasto Suave",
+      feat4Body: "Indicadores de estado por separador (unchanged, changed, error), reordenação suave estilo Chrome sem cintilação, tooltips e fecho com botão do meio.",
+      feat5Title: "Grupos de Separadores Coloridos",
+      feat5Body: "Organiza logs em grupos com código de cores, pills de filtro tonalizadas, barra colorida no topo dos separadores, drag-to-group e ícone estilo Chrome.",
+      feat6Title: "Quick Switcher (Ctrl+P)",
+      feat6Body: "Salta instantaneamente para qualquer log aberto por nome, caminho ou grupo com Ctrl+P, além de Ctrl+Tab e Ctrl+1–9.",
+      feat7Title: "Integração Nativa Windows",
+      feat7Body: "Arrastar-e-largar nativo (WM_DROPFILES), copiar o ficheiro real para o Explorador (CF_HDROP), always-on-top e predefinições de mosaico vertical.",
+      feat8Title: "Codificação & Preferências",
+      feat8Body: "Suporte para UTF-8 (fallback cp1252), ANSI e ASCII por separador, com persistência em JSON ou no Registo do Windows.",
+      feat9Title: "Auto-Updater Integrado",
+      feat9Body: "Verifica lançamentos no GitHub Releases no arranque ou a pedido, transfere o novo PulseTail.exe e reinicia automaticamente no Windows.",
       shortcutsHeading: "Atalhos Essenciais",
       colKey: "Atalho",
       colAction: "Ação",
@@ -310,7 +341,8 @@
       copiedBtn: "Copiado!",
       shortcuts: [
         ["Ctrl+O", "Abrir ficheiro(s) de log"],
-        ["Ctrl+W", "Fechar separador ativo"],
+        ["Ctrl+W / Botão do meio", "Fechar separador ativo ou clicado"],
+        ["Ctrl+P", "Abrir Quick Switcher (pesquisar por nome, caminho ou grupo)"],
         ["Ctrl+Tab / Ctrl+Shift+Tab", "Alternar para separador seguinte / anterior"],
         ["Ctrl+Shift+Left / Right", "Mover separador ativo para a esquerda / direita"],
         ["Ctrl+1 – Ctrl+9", "Saltar para separador 1–9"],
@@ -360,6 +392,7 @@
     menuHidden: false,
     openMenu: null,
     tabPosition: "top",
+    activeGroupFilter: "",
     activeTab: "app.log",
     followTail: true,
     autoStream: false,
@@ -444,9 +477,9 @@
     const caption = document.getElementById("single-shot-caption");
     const source = document.getElementById("single-shot-source");
 
-    ["dark", "light", "both"].forEach((mode) => {
+    ["dark", "light", "groups", "themes", "both"].forEach((mode) => {
       const btn = document.getElementById(`shot-${mode}`);
-      btn.classList.toggle("active", state.shotMode === mode);
+      if (btn) btn.classList.toggle("active", state.shotMode === mode);
     });
 
     if (state.shotMode === "both") {
@@ -459,9 +492,20 @@
         img.src = "./assets/preview-dark.png";
         caption.textContent = dict.capDark;
         source.textContent = "docs/preview-dark.png";
-      } else {
+      } else if (state.shotMode === "light") {
         img.src = "./assets/preview.png";
         caption.textContent = dict.capLight;
+        source.textContent = "docs/preview.png";
+      } else if (state.shotMode === "groups") {
+        img.src = "./assets/demo-groups.gif";
+        caption.textContent = dict.capGroups;
+        source.textContent = "docs/demo-groups.gif";
+      } else {
+        img.src = "./assets/demo-themes.gif";
+        caption.textContent = dict.capThemes;
+        source.textContent = "docs/demo-themes.gif";
+      }
+    }
         source.textContent = "docs/preview.png";
       }
     }
@@ -717,11 +761,63 @@
     }
   }
 
+  function renderGroupStrip() {
+    const t = THEMES[state.themeKey];
+    const strip = document.getElementById("app-group-strip");
+    if (!strip) return;
+    strip.innerHTML = "";
+    strip.style.backgroundColor = t.bgSurface;
+    const allNames = Object.keys(state.logs);
+    if (allNames.length === 0) {
+      strip.classList.add("hidden");
+      return;
+    }
+    strip.classList.remove("hidden");
+
+    const makePill = (label, count, groupKey, dotColor) => {
+      const active = state.activeGroupFilter === groupKey;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "group-pill";
+      btn.style.backgroundColor = active ? t.bgElevated : "transparent";
+      btn.style.borderColor = active ? (dotColor || t.accent) : t.border;
+      btn.style.color = active ? t.fgPrimary : t.fgMuted;
+      btn.style.fontWeight = active ? "600" : "400";
+      if (dotColor) {
+        const d = document.createElement("span");
+        d.className = "group-dot";
+        d.style.backgroundColor = dotColor;
+        btn.appendChild(d);
+      }
+      const txt = document.createElement("span");
+      txt.textContent = `${label} (${count})`;
+      btn.appendChild(txt);
+      btn.addEventListener("click", () => {
+        state.activeGroupFilter = groupKey;
+        const visible = Object.keys(state.logs).filter((n) => !groupKey || state.logs[n].group === groupKey);
+        if (visible.length && !visible.includes(state.activeTab)) {
+          state.activeTab = visible[0];
+        }
+        renderApp();
+      });
+      return btn;
+    };
+
+    strip.appendChild(makePill("All", allNames.length, "", null));
+    Object.entries(TAB_GROUPS).forEach(([gName, gColor]) => {
+      const count = allNames.filter((n) => state.logs[n].group === gName).length;
+      if (count > 0) strip.appendChild(makePill(gName, count, gName, gColor));
+    });
+  }
+
   function renderTabs() {
     const t = THEMES[state.themeKey];
     const container = document.getElementById("app-tabs");
     container.innerHTML = "";
-    const names = Object.keys(state.logs);
+    const allNames = Object.keys(state.logs);
+    const names = state.activeGroupFilter
+      ? allNames.filter((n) => state.logs[n].group === state.activeGroupFilter)
+      : allNames;
     if (names.length === 0) {
       container.classList.add("hidden");
       return;
@@ -736,6 +832,7 @@
         : tabInfo.status === "changed"
         ? t.statusChanged
         : t.statusUnchanged;
+      const groupColor = tabInfo.group ? TAB_GROUPS[tabInfo.group] : null;
       const tabBorder = isActive && state.themeKey !== "light" ? t.accent : t.border;
       const tabBg = isActive ? t.bgElevated : t.bgSurface;
 
@@ -746,12 +843,26 @@
       pill.style.color = isActive ? t.fgPrimary : t.fgMuted;
       pill.style.fontWeight = isActive ? "600" : "400";
 
+      if (groupColor) {
+        const bar = document.createElement("span");
+        bar.className = "tab-group-bar";
+        bar.style.backgroundColor = groupColor;
+        pill.appendChild(bar);
+      }
+
       const dot = document.createElement("span");
       dot.textContent = "●";
       dot.style.color = statusColor;
 
       const lbl = document.createElement("span");
       lbl.textContent = name;
+
+      const closeTab = () => {
+        delete state.logs[name];
+        const remaining = Object.keys(state.logs);
+        state.activeTab = remaining.length ? remaining[0] : null;
+        renderApp();
+      };
 
       const closeBtn = document.createElement("button");
       closeBtn.type = "button";
@@ -760,10 +871,14 @@
       closeBtn.style.color = t.fgMuted;
       closeBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        delete state.logs[name];
-        const remaining = Object.keys(state.logs);
-        state.activeTab = remaining.length ? remaining[0] : null;
-        renderApp();
+        closeTab();
+      });
+
+      pill.addEventListener("auxclick", (e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          closeTab();
+        }
       });
 
       pill.appendChild(dot);
@@ -930,6 +1045,7 @@
     document.getElementById("opt-regex").checked = state.useRegex;
     document.getElementById("opt-filter").checked = state.filterMode;
     applyAppChrome();
+    renderGroupStrip();
     renderTabs();
     renderEditorAndInfoBar();
     renderMenuDropdown();
@@ -1101,7 +1217,73 @@
 
   document.getElementById("shot-dark").addEventListener("click", () => { state.shotMode = "dark"; renderScreenshots(); });
   document.getElementById("shot-light").addEventListener("click", () => { state.shotMode = "light"; renderScreenshots(); });
+  document.getElementById("shot-groups").addEventListener("click", () => { state.shotMode = "groups"; renderScreenshots(); });
+  document.getElementById("shot-themes").addEventListener("click", () => { state.shotMode = "themes"; renderScreenshots(); });
   document.getElementById("shot-both").addEventListener("click", () => { state.shotMode = "both"; renderScreenshots(); });
+
+  const qsModal = document.getElementById("quick-switcher-modal");
+  const qsInput = document.getElementById("qs-input");
+  const qsList = document.getElementById("qs-list");
+  let qsSelectedIdx = 0;
+
+  function renderQuickSwitcher() {
+    const q = (qsInput.value || "").trim().toLowerCase();
+    const entries = Object.entries(state.logs).filter(([name, info]) => {
+      if (!q) return true;
+      return (
+        name.toLowerCase().includes(q) ||
+        (info.path || "").toLowerCase().includes(q) ||
+        (info.group || "").toLowerCase().includes(q)
+      );
+    });
+    if (qsSelectedIdx >= entries.length) qsSelectedIdx = Math.max(0, entries.length - 1);
+    qsList.innerHTML = "";
+    entries.forEach(([name, info], idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "qs-item" + (idx === qsSelectedIdx ? " active" : "");
+      const gColor = info.group ? TAB_GROUPS[info.group] : "#888";
+      btn.innerHTML = `<span class="mono">${escapeHtml(name)}</span><span class="qs-item-meta">${info.group ? `<span class="group-dot" style="background:${gColor}"></span><span>${escapeHtml(info.group)}</span>` : ""}</span>`;
+      btn.addEventListener("click", () => {
+        state.activeTab = name;
+        state.activeGroupFilter = "";
+        qsModal.classList.add("hidden");
+        renderApp();
+      });
+      qsList.appendChild(btn);
+    });
+  }
+
+  function openQuickSwitcher() {
+    qsModal.classList.remove("hidden");
+    qsInput.value = "";
+    qsSelectedIdx = 0;
+    renderQuickSwitcher();
+    qsInput.focus();
+  }
+
+  document.getElementById("sim-quick-switch").addEventListener("click", openQuickSwitcher);
+  qsInput.addEventListener("input", () => { qsSelectedIdx = 0; renderQuickSwitcher(); });
+  qsInput.addEventListener("keydown", (e) => {
+    const items = qsList.querySelectorAll(".qs-item");
+    if (e.key === "Escape") {
+      qsModal.classList.add("hidden");
+    } else if (e.key === "ArrowDown" && items.length) {
+      e.preventDefault();
+      qsSelectedIdx = (qsSelectedIdx + 1) % items.length;
+      renderQuickSwitcher();
+    } else if (e.key === "ArrowUp" && items.length) {
+      e.preventDefault();
+      qsSelectedIdx = (qsSelectedIdx - 1 + items.length) % items.length;
+      renderQuickSwitcher();
+    } else if (e.key === "Enter" && items[qsSelectedIdx]) {
+      e.preventDefault();
+      items[qsSelectedIdx].click();
+    }
+  });
+  qsModal.addEventListener("click", (e) => {
+    if (e.target === qsModal) qsModal.classList.add("hidden");
+  });
 
   document.getElementById("toggle-site-mode").addEventListener("click", () => {
     state.siteTheme = state.siteTheme === "dark" ? "light" : "dark";
@@ -1215,6 +1397,9 @@
       e.preventDefault();
       state.menuHidden = !state.menuHidden;
       renderApp();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+      e.preventDefault();
+      openQuickSwitcher();
     }
   });
   window.addEventListener("resize", syncScrollbars);

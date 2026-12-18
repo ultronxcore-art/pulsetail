@@ -4,8 +4,10 @@
 - `README.md` — English project documentation, screenshots, CLI options, PyInstaller build, and test instructions.
 - `README.pt-PT.md` — Portuguese (PT-PT) project documentation, screenshots, CLI options, build, and test instructions.
 - `PulseTail.spec` — PyInstaller build specification bundling `PulseTail.exe` and application assets.
-- `docs/preview.png` — Light theme application preview screenshot with live regex search for documentation.
-- `docs/preview-dark.png` — Tokyo Night dark theme preview screenshot with live regex filtering for documentation.
+- `docs/preview.png` — Light theme application preview screenshot with tab groups and live regex search for documentation.
+- `docs/preview-dark.png` — Tokyo Night dark theme preview screenshot with tab groups and live regex filtering for documentation.
+- `docs/demo-groups.gif` — Animated GIF demonstrating color-coded tab groups filtering and `Ctrl+P` Quick Switcher.
+- `docs/demo-themes.gif` — Animated GIF cycling through PulseTail's built-in color themes.
 - `.github/workflows/pages.yml` — GitHub Actions workflow deploying `site/` to GitHub Pages.
 - `.github/workflows/release.yml` — GitHub Actions workflow syncing `__version__` and building `PulseTail.exe`.
 - `pulsetail/__init__.py` — Package root exposing `__version__`.
@@ -28,5 +30,7 @@
 - `site/app.js` — Website i18n, latest GitHub Release fetcher, theme swatches, and interactive log simulator.
 - `site/assets/preview.png` — Light theme screenshot asset served by the static website.
 - `site/assets/preview-dark.png` — Tokyo Night dark theme screenshot asset served by the static website.
+- `site/assets/demo-groups.gif` — Animated GIF of tab groups and `Ctrl+P` Quick Switcher served by the static website.
+- `site/assets/demo-themes.gif` — Animated GIF of theme switching served by the static website.
 - `site/assets/pulsetail_32.png` — PulseTail icon asset used in website header and simulator titlebar.
 - `tests/test_pulsetail.py` — Unit and integration test suite for PulseTail.

@@ -8,23 +8,30 @@ A lightweight, real-time multi-tab log file viewer for Windows built in Python a
 
 ![PulseTail Preview — Tokyo Night Theme & Live Filter](docs/preview-dark.png)
 
+### Interactive Demos
+
+![PulseTail Demo — Tab Groups & Ctrl+P Quick Switcher](docs/demo-groups.gif)
+
+![PulseTail Demo — 9 Built-in Themes](docs/demo-themes.gif)
+
 ## Features
 
 - **Real-time incremental tailing**: Monitors growing log files from byte offsets (tailing the last 512 KB on initial load of huge files), detects file truncation/rotation, enforces a configurable `max_lines` buffer cap (default `50,000` lines), and handles missing or locked files gracefully.
 - **Live search & line filtering**: Inline search bar (`Ctrl+F` to find, `Ctrl+Shift+F` to filter) with case-sensitive (`Aa`), regular expression (`.*`), and `Filter` toggles, match counters, `F3`/`Shift+F3` navigation, and live tailing in filtered mode while preserving original line numbers.
 - **Themes & custom chrome**: 9 built-in themes (`Light`, `Dark`, `Catppuccin Mocha`, `Catppuccin Latte`, `Dracula`, `Nord`, `Tokyo Night`, `One Dark`, `Gruvbox Dark`) with Windows DWM dark title bars, themed popups/menus, and automatic highlight adaptation for built-in color rules.
-- **Multi-tab workspace & context menus**: Per-tab status indicators (`unchanged`, `changed`, `error`), drag-and-drop tab reordering, tab and viewer context menus (`Reload`, `Clear View`, `Copy`, `Select All`, `Copy Full Path`, native Windows `CF_HDROP` `Copy File`, `Open Containing Folder`, `Move Left`, `Move Right`, `Close`, `Close Others`, `Close All`), configurable tab position (`top` / `bottom`), and visibility threshold (`always`, `at_least_one`, `at_least_two`).
+- **Multi-tab workspace, tab groups & context menus**: Per-tab status indicators (`unchanged`, `changed`, `error`), flicker-free Chrome-style drag-and-drop tab reordering, hover tooltips, middle-click close, color-coded tab groups with tinted filter pills, top color bars, drag-to-group assignment, tab and viewer context menus (`Reload`, `Clear View`, `Copy`, `Select All`, `Copy Full Path`, native Windows `CF_HDROP` `Copy File`, `Open Containing Folder`, `Move Left`, `Move Right`, `Close`, `Close Others`, `Close All`), configurable tab position (`top` / `bottom`), and visibility threshold (`always`, `at_least_one`, `at_least_two`).
 - **Rule-based line highlighting**: Ordered highlight rules with custom foreground/background colors, `Ignore Case`, `Invert Match`, `Use Regex` (with validation), and enable/disable toggles (includes default `ERROR` and `INFO` rules).
-- **Follow Tail & navigation**: Automatic scrolling to new lines with configurable deactivation (`never`, `on_select`, `on_scroll_or_select`), `Clear View` (`Ctrl+L`), `Reload` (`F5`), `Jump to Top`, `Jump to Bottom`, and tab shortcuts (`Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+1`–`Ctrl+9`).
+- **Follow Tail & quick navigation**: Automatic scrolling to new lines with configurable deactivation (`never`, `on_select`, `on_scroll_or_select`), `Clear View` (`Ctrl+L`), `Reload` (`F5`), `Jump to Top`, `Jump to Bottom`, `Ctrl+P` Quick Tab Switcher (search by name, path, or group), and tab shortcuts (`Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+1`–`Ctrl+9`).
 - **Encoding, drag-and-drop & typography**: `UTF-8` (with `cp1252` fallback), `ANSI` (`cp1252`), and `ASCII` decoding with per-tab session encoding persistence, native Windows `WM_DROPFILES` drag-and-drop, plus configurable font family, font size, line spacing, tab width, line numbers, and wrap column.
-- **Window management, preferences & updates**: Always-on-top, hide main menu (`Alt+M`), vertical tiling presets (`Top Half`, `Bottom Half`, `1 Top Third`, `2 Middle Third`, `3 Bottom Third`), recent files history, GitHub Releases update checker, and JSON (`%APPDATA%\PulseTail\preferences.json`) or Windows Registry (`HKCU\Software\PulseTail`) persistence.
+- **Window management, preferences & in-app auto-updater**: Always-on-top, hide main menu (`Alt+M`), vertical tiling presets (`Top Half`, `Bottom Half`, `1 Top Third`, `2 Middle Third`, `3 Bottom Third`), recent files history, in-app GitHub Releases auto-updater with Windows self-update relaunch, and JSON (`%APPDATA%\PulseTail\preferences.json`) or Windows Registry (`HKCU\Software\PulseTail`) persistence.
 
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
 | :--- | :--- |
 | `Ctrl+O` | Open log file(s) |
-| `Ctrl+W` | Close active tab |
+| `Ctrl+W` / `Middle-click` | Close active or clicked tab |
+| `Ctrl+P` | Open Quick Tab Switcher (search by name, path, or group) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch to next / previous tab |
 | `Ctrl+Shift+Left` / `Ctrl+Shift+Right` | Move active tab left / right (also `Ctrl+Shift+PageUp` / `PageDown`) |
 | `Ctrl+1` – `Ctrl+9` | Jump to tab 1–9 |
