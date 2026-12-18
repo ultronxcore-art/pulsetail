@@ -39,8 +39,9 @@ jobs:
         run: |
           $verLine = (Get-Content pulsetail/__init__.py) | Where-Object { $_ -match '__version__\s*=\s*"([^"]+)"' } | Select-Object -First 1
           $ver = if ($verLine -match '"([^"]+)"') { $matches[1] } else { "0.0.0" }
+          $cleanVer = ($ver -split '-')[0]
           $sha = (git rev-parse --short HEAD).Trim()
-          $exeName = "pulsetail_dev_v${ver}_${sha}.exe"
+          $exeName = "pulsetail_dev_v${cleanVer}.exe"
           Copy-Item -Path "dist/PulseTail.exe" -Destination "dist/$exeName" -Force
           "exe_name=$exeName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "ver=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
