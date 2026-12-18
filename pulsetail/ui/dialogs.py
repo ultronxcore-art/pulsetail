@@ -7,7 +7,7 @@ import threading
 import time
 import tkinter as tk
 import webbrowser
-from tkinter import colorchooser, font as tkfont, messagebox, ttk
+from tkinter import colorchooser, font as tkfont, messagebox, simpledialog, ttk
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .. import __version__
@@ -77,6 +77,9 @@ class HighlightingDialog(tk.Toplevel):
         rules: List[HighlightRule],
         palette: ThemePalette,
         on_apply: Callable[[List[HighlightRule]], None],
+        presets: Optional[Dict[str, List[HighlightRule]]] = None,
+        active_preset: str = "Default",
+        on_apply_presets: Optional[Callable[[Dict[str, List[HighlightRule]], str], None]] = None,
     ) -> None:
         super().__init__(parent)
         self.withdraw()
@@ -86,22 +89,49 @@ class HighlightingDialog(tk.Toplevel):
 
         self.palette = palette
         self.on_apply = on_apply
+        self.on_apply_presets = on_apply_presets
         self.rules: List[HighlightRule] = copy.deepcopy(rules)
+        if presets:
+            self.presets: Dict[str, List[HighlightRule]] = copy.deepcopy(presets)
+            self.active_preset = active_preset if active_preset in self.presets else next(iter(self.presets))
+            self.presets[self.active_preset] = copy.deepcopy(self.rules)
+        else:
+            self.active_preset = active_preset or "Default"
+            self.presets = {self.active_preset: copy.deepcopy(self.rules)}
         self.selected_idx: int = 0 if self.rules else -1
 
         self._build_ui()
         self._refresh_list()
-        _finalize_dialog(self, parent, palette, 680, 440, grab=True)
+        _finalize_dialog(self, parent, palette, 680, 485, grab=True)
 
     def _build_ui(self) -> None:
         main = ttk.Frame(self, padding=12)
         main.pack(fill=tk.BOTH, expand=True)
         main.columnconfigure(0, weight=1)
-        main.rowconfigure(0, weight=1)
+        main.rowconfigure(1, weight=1)
+
+        # Top: preset selector & actions
+        preset_bar = ttk.Frame(main)
+        preset_bar.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        ttk.Label(preset_bar, text="Preset:").pack(side=tk.LEFT, padx=(0, 6))
+        self.preset_var = tk.StringVar(value=self.active_preset)
+        self.preset_combo = ttk.Combobox(
+            preset_bar,
+            textvariable=self.preset_var,
+            values=list(self.presets.keys()),
+            state="readonly",
+            width=24,
+        )
+        self.preset_combo.pack(side=tk.LEFT, padx=(0, 8))
+        self.preset_combo.bind("<<ComboboxSelected>>", self._on_preset_selected)
+        ttk.Button(preset_bar, text="New...", command=self._new_preset).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(preset_bar, text="Save As...", command=self._save_preset_as).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(preset_bar, text="Rename", command=self._rename_preset).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(preset_bar, text="Delete", command=self._delete_preset).pack(side=tk.LEFT)
 
         # Left: rule list
         left = ttk.Frame(main)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        left.grid(row=1, column=0, sticky="nsew", padx=(0, 12))
         left.rowconfigure(0, weight=1)
         left.columnconfigure(0, weight=1)
 
@@ -128,7 +158,7 @@ class HighlightingDialog(tk.Toplevel):
 
         # Right: rule editor
         right = ttk.LabelFrame(main, text="Rule Properties", padding=12)
-        right.grid(row=0, column=1, sticky="ns")
+        right.grid(row=1, column=1, sticky="ns")
 
         ttk.Label(right, text="Match String:").grid(row=0, column=0, sticky="w")
         self.pattern_var = tk.StringVar()
@@ -186,7 +216,7 @@ class HighlightingDialog(tk.Toplevel):
 
         # Bottom action bar
         bottom = ttk.Frame(main)
-        bottom.grid(row=1, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        bottom.grid(row=2, column=0, columnspan=2, sticky="e", pady=(12, 0))
         ttk.Button(bottom, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
         ttk.Button(bottom, text="Apply", style="Accent.TButton", command=self._save_and_close).pack(
             side=tk.RIGHT
@@ -205,6 +235,92 @@ class HighlightingDialog(tk.Toplevel):
         if 0 <= self.selected_idx < len(self.rules):
             self.listbox.selection_set(self.selected_idx)
             self._load_editor(self.rules[self.selected_idx])
+        else:
+            self.pattern_var.set("")
+
+    def _refresh_preset_combo(self) -> None:
+        self.preset_combo.configure(values=list(self.presets.keys()))
+        self.preset_var.set(self.active_preset)
+
+    def _on_preset_selected(self, _event: tk.Event) -> None:
+        target = self.preset_var.get()
+        if not target or target == self.active_preset or target not in self.presets:
+            return
+        if not self._commit_editor():
+            self.preset_var.set(self.active_preset)
+            return
+        self.presets[self.active_preset] = copy.deepcopy(self.rules)
+        self.active_preset = target
+        self.rules = copy.deepcopy(self.presets[target])
+        self.selected_idx = 0 if self.rules else -1
+        self._refresh_list()
+
+    def _create_preset(self, title: str, initial_rules: List[HighlightRule]) -> bool:
+        if not self._commit_editor():
+            return False
+        name = simpledialog.askstring(title, "New preset name:", parent=self)
+        if name is None:
+            return False
+        clean = name.strip()
+        if not clean:
+            messagebox.showwarning("Invalid Name", "Preset name cannot be empty.", parent=self)
+            return False
+        if clean in self.presets:
+            messagebox.showwarning("Duplicate Name", f"Preset '{clean}' already exists.", parent=self)
+            return False
+        self.presets[self.active_preset] = copy.deepcopy(self.rules)
+        self.presets[clean] = copy.deepcopy(initial_rules)
+        self.active_preset = clean
+        self.rules = copy.deepcopy(initial_rules)
+        self.selected_idx = 0 if self.rules else -1
+        self._refresh_preset_combo()
+        self._refresh_list()
+        return True
+
+    def _new_preset(self) -> None:
+        self._create_preset("New Preset", [])
+
+    def _save_preset_as(self) -> None:
+        self._create_preset("Save Preset As", self.rules)
+
+    def _rename_preset(self) -> None:
+        name = simpledialog.askstring(
+            "Rename Preset",
+            "New name:",
+            initialvalue=self.active_preset,
+            parent=self,
+        )
+        if name is None:
+            return
+        clean = name.strip()
+        if not clean:
+            messagebox.showwarning("Invalid Name", "Preset name cannot be empty.", parent=self)
+            return
+        if clean == self.active_preset:
+            return
+        if clean in self.presets:
+            messagebox.showwarning("Duplicate Name", f"Preset '{clean}' already exists.", parent=self)
+            return
+        renamed: Dict[str, List[HighlightRule]] = {}
+        for k, v in self.presets.items():
+            if k == self.active_preset:
+                renamed[clean] = copy.deepcopy(self.rules)
+            else:
+                renamed[k] = v
+        self.presets = renamed
+        self.active_preset = clean
+        self._refresh_preset_combo()
+
+    def _delete_preset(self) -> None:
+        if len(self.presets) <= 1:
+            messagebox.showinfo("Delete Preset", "At least one preset must remain.", parent=self)
+            return
+        del self.presets[self.active_preset]
+        self.active_preset = next(iter(self.presets))
+        self.rules = copy.deepcopy(self.presets[self.active_preset])
+        self.selected_idx = 0 if self.rules else -1
+        self._refresh_preset_combo()
+        self._refresh_list()
 
     def _on_select(self, _event: tk.Event) -> None:
         sel = self.listbox.curselection()
@@ -296,7 +412,10 @@ class HighlightingDialog(tk.Toplevel):
                     self._refresh_list()
                     messagebox.showerror("Invalid Regex", err, parent=self)
                     return
+        self.presets[self.active_preset] = copy.deepcopy(self.rules)
         self.on_apply(self.rules)
+        if self.on_apply_presets is not None:
+            self.on_apply_presets(self.presets, self.active_preset)
         self.destroy()
 
 

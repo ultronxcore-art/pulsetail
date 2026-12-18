@@ -236,6 +236,31 @@ class TestPreferencesAndCli(unittest.TestCase):
             fallback = PreferencesManager.load_from_file(cfg)
             self.assertEqual(fallback.open_file_encodings, {})
 
+    def test_highlight_presets_roundtrip_and_legacy_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = os.path.join(tmp, "prefs.json")
+            prefs = AppPreferences()
+            prefs.highlight_presets["Custom"] = [HighlightRule(pattern="CUSTOM_ERR", use_regex=True)]
+            prefs.active_highlight_preset = "Custom"
+            prefs.highlight_rules = list(prefs.highlight_presets["Custom"])
+            PreferencesManager.save_to_file(prefs, cfg)
+
+            loaded = PreferencesManager.load_from_file(cfg)
+            self.assertEqual(loaded.active_highlight_preset, "Custom")
+            self.assertIn("Custom", loaded.highlight_presets)
+            self.assertEqual(loaded.highlight_presets["Custom"][0].pattern, "CUSTOM_ERR")
+            self.assertTrue(loaded.highlight_presets["Custom"][0].use_regex)
+
+            # Legacy config without highlight_presets preserves custom highlight_rules in Default
+            with open(cfg, "w", encoding="utf-8") as handle:
+                handle.write(
+                    '{"config_version": 3, "highlight_rules": [{"pattern": "LEGACY_WARN"}]}'
+                )
+            legacy = PreferencesManager.load_from_file(cfg)
+            self.assertEqual(legacy.active_highlight_preset, "Default")
+            self.assertEqual(legacy.highlight_presets["Default"][0].pattern, "LEGACY_WARN")
+            self.assertIn("Web / IIS", legacy.highlight_presets)
+
     def test_cli_parsing(self) -> None:
         opts = parse_args(
             [
@@ -721,6 +746,63 @@ class TestHighlightingDialog(unittest.TestCase):
         self.assertEqual(len(applied), 1)
         self.assertTrue(applied[0][0].use_regex)
         self.assertEqual(applied[0][0].pattern, r"ERROR_\d+")
+
+    def test_presets_switch_save_as_rename_and_delete(self) -> None:
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(lambda: root.destroy() if root.winfo_exists() else None)
+
+        presets = {
+            "Default": [HighlightRule(pattern="ERROR")],
+            "SQL": [HighlightRule(pattern="DEADLOCK")],
+        }
+        applied_presets: list[tuple[dict[str, list[HighlightRule]], str]] = []
+        dlg = HighlightingDialog(
+            root,
+            presets["Default"],
+            get_palette("light"),
+            lambda _rules: None,
+            presets=presets,
+            active_preset="Default",
+            on_apply_presets=lambda p, a: applied_presets.append((p, a)),
+        )
+        self.addCleanup(lambda: dlg.destroy() if dlg.winfo_exists() else None)
+
+        # Switch preset to SQL
+        dlg.preset_var.set("SQL")
+        dlg._on_preset_selected(mock.Mock())
+        self.assertEqual(dlg.active_preset, "SQL")
+        self.assertEqual(dlg.rules[0].pattern, "DEADLOCK")
+
+        # New empty preset "Blank"
+        with mock.patch("pulsetail.ui.dialogs.simpledialog.askstring", return_value="Blank"):
+            dlg._new_preset()
+        self.assertEqual(dlg.active_preset, "Blank")
+        self.assertEqual(dlg.rules, [])
+
+        # Save As "MySQL" from SQL preset
+        dlg.preset_var.set("SQL")
+        dlg._on_preset_selected(mock.Mock())
+        with mock.patch("pulsetail.ui.dialogs.simpledialog.askstring", return_value="MySQL"):
+            dlg._save_preset_as()
+        self.assertEqual(dlg.active_preset, "MySQL")
+        self.assertIn("MySQL", dlg.presets)
+        self.assertEqual(dlg.rules[0].pattern, "DEADLOCK")
+
+        # Rename "MySQL" -> "Postgres"
+        with mock.patch("pulsetail.ui.dialogs.simpledialog.askstring", return_value="Postgres"):
+            dlg._rename_preset()
+        self.assertEqual(dlg.active_preset, "Postgres")
+        self.assertNotIn("MySQL", dlg.presets)
+        self.assertIn("Postgres", dlg.presets)
+
+        # Delete "Postgres" -> falls back to remaining preset
+        dlg._delete_preset()
+        self.assertNotIn("Postgres", dlg.presets)
+
+        dlg._save_and_close()
+        self.assertEqual(len(applied_presets), 1)
+        self.assertIn(applied_presets[0][1], applied_presets[0][0])
 
 
 class TestSearchMatcher(unittest.TestCase):

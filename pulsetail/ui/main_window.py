@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import subprocess
 import sys
@@ -280,6 +281,11 @@ class MainWindow:
         pref_menu = tk.Menu(self.menubar, tearoff=0)
         pref_menu.add_command(label="Options...", command=self._open_options_dialog)
         pref_menu.add_command(label="Highlighting...", command=self._open_highlighting_dialog)
+        self.active_highlight_preset_var = tk.StringVar(value=self.prefs.active_highlight_preset)
+        self.highlight_preset_menu = tk.Menu(
+            pref_menu, tearoff=0, postcommand=self._populate_highlight_preset_menu
+        )
+        pref_menu.add_cascade(label="Highlight Presets", menu=self.highlight_preset_menu)
         pref_menu.add_separator()
         pref_menu.add_command(label="Load from File...", command=self._load_prefs_file)
         pref_menu.add_command(label="Save to File...", command=self._save_prefs_file)
@@ -1952,6 +1958,27 @@ class MainWindow:
                 command=lambda p=path: self.open_file(p, activate=True),
             )
 
+    def _populate_highlight_preset_menu(self) -> None:
+        self.highlight_preset_menu.delete(0, tk.END)
+        self.active_highlight_preset_var.set(self.prefs.active_highlight_preset)
+        for name in self.prefs.highlight_presets:
+            self.highlight_preset_menu.add_radiobutton(
+                label=name,
+                variable=self.active_highlight_preset_var,
+                value=name,
+                command=lambda n=name: self._select_highlight_preset(n),
+            )
+
+    def _select_highlight_preset(self, preset_name: str) -> None:
+        if preset_name not in self.prefs.highlight_presets:
+            return
+        self.prefs.active_highlight_preset = preset_name
+        self.prefs.highlight_rules = copy.deepcopy(self.prefs.highlight_presets[preset_name])
+        self.active_highlight_preset_var.set(preset_name)
+        self.highlighter.set_rules(self.prefs.highlight_rules)
+        for tab in self.tabs:
+            tab.rehighlight_all()
+
     def _open_highlighting_dialog(self) -> None:
         def on_apply(new_rules):
             self.prefs.highlight_rules = new_rules
@@ -1959,7 +1986,20 @@ class MainWindow:
             for tab in self.tabs:
                 tab.rehighlight_all()
 
-        HighlightingDialog(self.root, self.prefs.highlight_rules, self.palette, on_apply)
+        def on_apply_presets(new_presets, new_active):
+            self.prefs.highlight_presets = new_presets
+            self.prefs.active_highlight_preset = new_active
+            self.active_highlight_preset_var.set(new_active)
+
+        HighlightingDialog(
+            self.root,
+            self.prefs.highlight_rules,
+            self.palette,
+            on_apply,
+            presets=self.prefs.highlight_presets,
+            active_preset=self.prefs.active_highlight_preset,
+            on_apply_presets=on_apply_presets,
+        )
 
     def _open_options_dialog(self) -> None:
         def on_apply(new_prefs: AppPreferences) -> None:
@@ -2038,6 +2078,7 @@ class MainWindow:
 
     def _apply_loaded_preferences(self) -> None:
         self.highlighter.set_rules(self.prefs.highlight_rules)
+        self.active_highlight_preset_var.set(self.prefs.active_highlight_preset)
         self.always_on_top_var.set(self.prefs.always_on_top)
         self.root.attributes("-topmost", self.prefs.always_on_top)
         self.hide_menu_var.set(self.prefs.hide_main_menu)

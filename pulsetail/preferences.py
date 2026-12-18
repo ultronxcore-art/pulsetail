@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 from dataclasses import asdict
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from .models import (
     AppPreferences,
@@ -29,6 +30,26 @@ def _prefs_to_dict(prefs: AppPreferences) -> Dict[str, Any]:
     data["follow_tail_deactivate"] = prefs.follow_tail_deactivate.value
     data["tab_show_threshold"] = prefs.tab_show_threshold.value
     return data
+
+
+def _parse_highlight_rules(raw_rules: Any) -> Optional[List[HighlightRule]]:
+    if not isinstance(raw_rules, list):
+        return None
+    rules: List[HighlightRule] = []
+    for item in raw_rules:
+        if isinstance(item, dict) and "pattern" in item:
+            rules.append(
+                HighlightRule(
+                    pattern=str(item["pattern"]),
+                    fg_color=str(item.get("fg_color", "#F8FAFC")),
+                    bg_color=str(item.get("bg_color", "#7F1D1D")),
+                    ignore_case=bool(item.get("ignore_case", True)),
+                    invert_match=bool(item.get("invert_match", False)),
+                    enabled=bool(item.get("enabled", True)),
+                    use_regex=bool(item.get("use_regex", False)),
+                )
+            )
+    return rules
 
 
 def _dict_to_prefs(data: Dict[str, Any]) -> AppPreferences:
@@ -95,22 +116,30 @@ def _dict_to_prefs(data: Dict[str, Any]) -> AppPreferences:
             state=str(g.get("state", "normal")),
         )
 
-    if isinstance(data.get("highlight_rules"), list):
-        rules = []
-        for item in data["highlight_rules"]:
-            if isinstance(item, dict) and "pattern" in item:
-                rules.append(
-                    HighlightRule(
-                        pattern=str(item["pattern"]),
-                        fg_color=str(item.get("fg_color", "#F8FAFC")),
-                        bg_color=str(item.get("bg_color", "#7F1D1D")),
-                        ignore_case=bool(item.get("ignore_case", True)),
-                        invert_match=bool(item.get("invert_match", False)),
-                        enabled=bool(item.get("enabled", True)),
-                        use_regex=bool(item.get("use_regex", False)),
-                    )
-                )
-        prefs.highlight_rules = rules
+    parsed_rules = _parse_highlight_rules(data.get("highlight_rules"))
+    if parsed_rules is not None:
+        prefs.highlight_rules = parsed_rules
+
+    if isinstance(data.get("highlight_presets"), dict):
+        presets: Dict[str, List[HighlightRule]] = {}
+        for name, raw_rules in data["highlight_presets"].items():
+            clean_name = str(name).strip()
+            parsed = _parse_highlight_rules(raw_rules)
+            if clean_name and parsed is not None:
+                presets[clean_name] = parsed
+        if presets:
+            prefs.highlight_presets = presets
+    elif parsed_rules is not None:
+        # Preserve custom rules from older configs inside the Default preset.
+        prefs.highlight_presets["Default"] = copy.deepcopy(parsed_rules)
+
+    active_preset = data.get("active_highlight_preset")
+    if isinstance(active_preset, str) and active_preset in prefs.highlight_presets:
+        prefs.active_highlight_preset = active_preset
+    elif "Default" in prefs.highlight_presets:
+        prefs.active_highlight_preset = "Default"
+    else:
+        prefs.active_highlight_preset = next(iter(prefs.highlight_presets))
 
     if isinstance(data.get("recent_files"), list):
         prefs.recent_files = [str(p) for p in data["recent_files"]]
