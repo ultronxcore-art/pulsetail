@@ -8,6 +8,7 @@
 - `docs/preview-dark.png` — Tokyo Night dark theme preview screenshot with tab groups and live regex filtering for documentation.
 - `docs/demo-groups.gif` — Animated GIF demonstrating color-coded tab groups filtering and `Ctrl+P` Quick Switcher.
 - `docs/demo-themes.gif` — Animated GIF cycling through PulseTail's built-in color themes.
+- `.github/workflows/dev-build.yml` — GitHub Actions workflow building `pulsetail_dev_v*.exe` pre-releases on pushes to `develop`.
 - `.github/workflows/pages.yml` — GitHub Actions workflow deploying `site/` to GitHub Pages.
 - `.github/workflows/release.yml` — GitHub Actions workflow syncing `__version__` and building `PulseTail.exe`.
 - `pulsetail/__init__.py` — Package root exposing `__version__`.

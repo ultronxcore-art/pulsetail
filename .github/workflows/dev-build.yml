@@ -1,0 +1,85 @@
+name: Dev Build (develop)
+
+on:
+  push:
+    branches:
+      - develop
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  dev-build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build dependencies
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build PulseTail.exe
+        run: pyinstaller --clean --noconfirm PulseTail.spec
+
+      - name: Prepare dev executable name
+        id: dev_meta
+        shell: pwsh
+        run: |
+          $verLine = (Get-Content pulsetail/__init__.py) | Where-Object { $_ -match '__version__\s*=\s*"([^"]+)"' } | Select-Object -First 1
+          $ver = if ($verLine -match '"([^"]+)"') { $matches[1] } else { "0.0.0" }
+          $sha = (git rev-parse --short HEAD).Trim()
+          $exeName = "pulsetail_dev_v${ver}_${sha}.exe"
+          Copy-Item -Path "dist/PulseTail.exe" -Destination "dist/$exeName" -Force
+          "exe_name=$exeName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "ver=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Upload dev artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.dev_meta.outputs.exe_name }}
+          path: dist/${{ steps.dev_meta.outputs.exe_name }}
+          retention-days: 14
+
+      - name: Publish rolling dev pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXE_NAME: ${{ steps.dev_meta.outputs.exe_name }}
+          VER: ${{ steps.dev_meta.outputs.ver }}
+          SHA: ${{ steps.dev_meta.outputs.sha }}
+        shell: pwsh
+        run: |
+          $notesFile = Join-Path $env:RUNNER_TEMP "dev_notes.md"
+          $commits = git log -n 10 --no-merges --pretty=format:"- %s (%h)"
+          $lines = @(
+            "Automated development build from ``develop`` (``v$($env:VER)`` @ ``$($env:SHA)``).",
+            "",
+            "## Recent Changes"
+          ) + $commits
+          Set-Content -Path $notesFile -Value ($lines -join "`n") -Encoding UTF8
+
+          $tag = "dev-latest"
+          if (gh release view $tag 2>$null) {
+            $oldAssets = gh release view $tag --json assets --jq ".assets[].name"
+            foreach ($asset in $oldAssets) {
+              if ($asset -and $asset -ne $env:EXE_NAME) {
+                gh release delete-asset $tag $asset -y
+              }
+            }
+            gh release upload $tag "dist/$($env:EXE_NAME)" --clobber
+            gh release edit $tag --title "Dev Build (v$($env:VER) @ $($env:SHA))" --notes-file $notesFile --prerelease
+          } else {
+            gh release create $tag "dist/$($env:EXE_NAME)" --target develop --title "Dev Build (v$($env:VER) @ $($env:SHA))" --notes-file $notesFile --prerelease
+          }
