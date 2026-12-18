@@ -1176,3 +1176,78 @@ tr:last-child td {
   font-size: 11px;
   opacity: 0.78;
 }
+
+.group-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px dashed rgba(128, 128, 128, 0.45);
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.4;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.group-add-btn:hover {
+  transform: translateY(-1px);
+  border-style: solid;
+}
+
+.ng-box {
+  width: min(360px, 90%);
+}
+
+.ng-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.ng-colors {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ng-color-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.ng-color-btn:hover {
+  transform: scale(1.1);
+}
+
+.ng-color-btn.selected {
+  border-color: var(--fg);
+  transform: scale(1.12);
+}
+
+.ng-assign-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  margin-bottom: 12px;
+  cursor: pointer;
+}
+
+.ng-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ng-create-btn {
+  padding: 0.35rem 0.75rem;
+  font-size: 12px;
+}

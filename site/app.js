@@ -220,6 +220,12 @@
       streamOn: "Auto-Stream: ON",
       toggleFind: "Find (Ctrl+F)",
       quickSwitchBtn: "Quick Switch (Ctrl+P)",
+      addGroupBtn: "+ Group",
+      ngTitle: "New Tab Group",
+      ngPlaceholder: "Group name (e.g. Database)",
+      ngAssignActive: "Assign active tab to this group",
+      ngCancel: "Cancel",
+      ngCreate: "Create Group",
       quickFilter: "Quick presets:",
       clearFilterPreset: "Clear filter",
       themesHeading: "9 Built-in Themes + Windows DWM Chrome",
@@ -306,6 +312,12 @@
       streamOn: "Auto-Stream: ON",
       toggleFind: "Find (Ctrl+F)",
       quickSwitchBtn: "Troca Rápida (Ctrl+P)",
+      addGroupBtn: "+ Grupo",
+      ngTitle: "Novo Grupo de Separadores",
+      ngPlaceholder: "Nome do grupo (ex: Base de Dados)",
+      ngAssignActive: "Associar separador ativo a este grupo",
+      ngCancel: "Cancelar",
+      ngCreate: "Criar Grupo",
       quickFilter: "Filtros rápidos:",
       clearFilterPreset: "Limpar filtro",
       themesHeading: "9 Temas Integrados + Barra Windows DWM",
@@ -803,8 +815,29 @@
     strip.appendChild(makePill("All", allNames.length, "", null));
     Object.entries(TAB_GROUPS).forEach(([gName, gColor]) => {
       const count = allNames.filter((n) => state.logs[n].group === gName).length;
-      if (count > 0) strip.appendChild(makePill(gName, count, gName, gColor));
+      const gPill = makePill(gName, count, gName, gColor);
+      gPill.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        gPill.style.borderColor = gColor;
+      });
+      gPill.addEventListener("drop", (e) => {
+        e.preventDefault();
+        const tabName = e.dataTransfer ? e.dataTransfer.getData("text/plain") : "";
+        if (tabName && state.logs[tabName]) {
+          state.logs[tabName].group = gName;
+          renderApp();
+        }
+      });
+      strip.appendChild(gPill);
     });
+
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "group-add-btn";
+    addBtn.style.color = t.fgMuted;
+    addBtn.textContent = I18N[state.lang].addGroupBtn || "+ Group";
+    addBtn.addEventListener("click", openNewGroupModal);
+    strip.appendChild(addBtn);
   }
 
   function renderTabs() {
@@ -835,6 +868,10 @@
 
       const pill = document.createElement("div");
       pill.className = "tab-pill";
+      pill.draggable = true;
+      pill.addEventListener("dragstart", (e) => {
+        if (e.dataTransfer) e.dataTransfer.setData("text/plain", name);
+      });
       pill.style.backgroundColor = tabBg;
       pill.style.borderColor = tabBorder;
       pill.style.color = isActive ? t.fgPrimary : t.fgMuted;
@@ -1280,6 +1317,68 @@
   });
   qsModal.addEventListener("click", (e) => {
     if (e.target === qsModal) qsModal.classList.add("hidden");
+  });
+
+  const GROUP_COLORS = ["#7aa2f7", "#9ece6a", "#e0af68", "#f7768e", "#bb9af7", "#7dcfff", "#ff9e64"];
+  const ngModal = document.getElementById("new-group-modal");
+  const ngInput = document.getElementById("ng-input");
+  const ngColors = document.getElementById("ng-colors");
+  const ngAssignActive = document.getElementById("ng-assign-active");
+  let ngSelectedColor = GROUP_COLORS[0];
+
+  function renderNgColors() {
+    ngColors.innerHTML = "";
+    GROUP_COLORS.forEach((hex) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ng-color-btn" + (hex === ngSelectedColor ? " selected" : "");
+      b.style.backgroundColor = hex;
+      b.setAttribute("aria-label", hex);
+      b.addEventListener("click", () => {
+        ngSelectedColor = hex;
+        renderNgColors();
+      });
+      ngColors.appendChild(b);
+    });
+  }
+
+  function openNewGroupModal() {
+    const dict = I18N[state.lang];
+    ngInput.placeholder = dict.ngPlaceholder || "Group name";
+    ngInput.value = "";
+    ngSelectedColor = GROUP_COLORS[Object.keys(TAB_GROUPS).length % GROUP_COLORS.length];
+    ngAssignActive.checked = Boolean(state.activeTab);
+    renderNgColors();
+    ngModal.classList.remove("hidden");
+    ngInput.focus();
+  }
+
+  function createNewGroup() {
+    const name = (ngInput.value || "").trim();
+    if (!name) {
+      ngInput.focus();
+      return;
+    }
+    TAB_GROUPS[name] = ngSelectedColor;
+    if (ngAssignActive.checked && state.activeTab && state.logs[state.activeTab]) {
+      state.logs[state.activeTab].group = name;
+    }
+    ngModal.classList.add("hidden");
+    renderApp();
+  }
+
+  document.getElementById("ng-cancel").addEventListener("click", () => ngModal.classList.add("hidden"));
+  document.getElementById("ng-create").addEventListener("click", createNewGroup);
+  ngInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      createNewGroup();
+    } else if (e.key === "Escape") {
+      ngModal.classList.add("hidden");
+    }
+  });
+  ngModal.addEventListener("click", (e) => {
+    if (e.target === ngModal) ngModal.classList.add("hidden");
   });
 
   document.getElementById("toggle-site-mode").addEventListener("click", () => {

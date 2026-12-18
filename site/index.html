@@ -271,6 +271,22 @@
             <div id="qs-list" class="qs-list"></div>
           </div>
         </div>
+
+        <div id="new-group-modal" class="quick-switcher-modal hidden" role="dialog" aria-label="New Tab Group">
+          <div class="qs-box ng-box">
+            <div class="ng-title" data-i18n="ngTitle">New Tab Group</div>
+            <input id="ng-input" type="text" class="qs-input" placeholder="Group name (e.g. Database)" autocomplete="off" />
+            <div id="ng-colors" class="ng-colors"></div>
+            <label class="ng-assign-label">
+              <input id="ng-assign-active" type="checkbox" checked />
+              <span data-i18n="ngAssignActive">Assign active tab to this group</span>
+            </label>
+            <div class="ng-actions">
+              <button id="ng-cancel" type="button" class="btn-outline" data-i18n="ngCancel">Cancel</button>
+              <button id="ng-create" type="button" class="btn-primary ng-create-btn" data-i18n="ngCreate">Create Group</button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="presets-row">
