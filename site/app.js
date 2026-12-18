@@ -506,9 +506,6 @@
         source.textContent = "docs/demo-themes.gif";
       }
     }
-        source.textContent = "docs/preview.png";
-      }
-    }
   }
 
   function renderThemeSwatches() {
