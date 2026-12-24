@@ -408,6 +408,15 @@ class TestMainWindowSmoke(unittest.TestCase):
             self.assertEqual(app.split_indices, [0, 1])
             self.assertEqual(app.focused_pane, 0)
             self.assertEqual(len(app.split_paned.panes()), 2)
+            self.assertEqual(app.tabs[0]._pane_header.winfo_manager(), "grid")
+            self.assertIn("one.log", app.tabs[0]._pane_title_label.cget("text"))
+            self.assertIn("two.log", app.tabs[1]._pane_title_label.cget("text"))
+
+            # Opening split dialog with a specific tab pre-selects it
+            with mock.patch("pulsetail.ui.main_window.SplitViewDialog") as mock_dlg:
+                app._open_split_dialog(primary_index=2)
+                mock_dlg.assert_called_once()
+                self.assertEqual(mock_dlg.call_args[0][2], 2)
 
             # Focus second pane by clicking it
             app._on_tab_focused(app.tabs[1])
@@ -643,7 +652,7 @@ class TestMainWindowSmoke(unittest.TestCase):
                     "Move Left",
                     "Move Right",
                     "Assign Group",
-                    "Open in Split View",
+                    "Open in Split View...",
                     "Close",
                     "Close Others",
                     "Close All",
