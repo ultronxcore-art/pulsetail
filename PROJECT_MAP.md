@@ -20,10 +20,11 @@
 - `pulsetail/tailer.py` — `LogFileReader` for incremental byte-offset tailing, rotation detection, and encoding decoding.
 - `pulsetail/updater.py` — GitHub Releases update checker and version comparison utilities.
 - `pulsetail/ui/dialogs.py` — Modal dialogs (`HighlightingDialog`, `OptionsDialog`, `CliUsageDialog`, `AboutDialog`, `UpdateDialog`, `UpdateStatusDialog`).
-- `pulsetail/ui/log_view.py` — `LogViewerTab` widget with log tailing, gutter, highlighting, search/filter, line buffer cap, and text context menu.
-- `pulsetail/ui/main_window.py` — `MainWindow` managing custom/native menus, toolbar, tabs, tab context menu, copy status flash, polling, and update banner.
-- `pulsetail/ui/search_bar.py` — Inline `SearchBar` widget with case-sensitive, regex, and filter toggles.
-- `pulsetail/ui/theme.py` — Nine `ThemePalette` definitions, ttk styling, `ThemedMenuPopup`, DWM window chrome, and adaptive highlight colors.
+- `pulsetail/ui/icons.py` — Lightweight palette-adaptive 16×16 vector icons rendered via `tk.PhotoImage` (no external dependencies).
+- `pulsetail/ui/log_view.py` — `LogViewerTab` widget with log tailing, severity counting, gutter, highlighting, search/filter, split Sync/Swap header, line buffer cap, and text context menu.
+- `pulsetail/ui/main_window.py` — `MainWindow` managing custom/native menus, toolbar, interactive bottom status bar, tabs with severity badges and `+` button, empty state with recents, polling, and update banner.
+- `pulsetail/ui/search_bar.py` — Inline `SearchBar` widget with pill toggle buttons and icons for case-sensitive, regex, and filter modes.
+- `pulsetail/ui/theme.py` — Nine `ThemePalette` definitions, ttk styling (including status bar, pill toggles, and notebook tabs), `ThemedMenuPopup`, DWM window chrome, and adaptive highlight colors.
 - `pulsetail/ui/win_dnd.py` — Native Windows `WM_DROPFILES` drag-and-drop handler via `ctypes`.
 - `pulsetail/ui/win_clipboard.py` — Native Windows `CF_HDROP` clipboard helper for copying real files via `ctypes`.
 - `site/index.html` — Static GitHub Pages landing page (English default, PT-PT switcher, dark theme).

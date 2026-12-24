@@ -32,8 +32,16 @@ from .dialogs import (
     UpdateDialog,
     UpdateStatusDialog,
 )
+from .icons import clear_icon_cache, get_icon
 from .log_view import LogViewerTab
-from .theme import ThemePalette, ThemedMenuPopup, apply_menu_theme, apply_ttk_theme, get_palette
+from .theme import (
+    ThemePalette,
+    ThemedMenuPopup,
+    apply_menu_theme,
+    apply_ttk_theme,
+    get_available_themes,
+    get_palette,
+)
 from .win_dnd import WindowsFileDropHandler
 
 
@@ -53,6 +61,9 @@ class MainWindow:
         self.split_mode: str = "none"
         self.split_indices: List[int] = [-1, -1]
         self.focused_pane: int = 0
+        self.split_sync_scroll: bool = False
+        self._syncing_scroll: bool = False
+        self._theme_menu: Optional[tk.Menu] = None
         self._tab_pills: List[tk.Frame] = []
         self._visible_tab_indices: List[int] = []
         self._tab_pill_widgets: List[Tuple[tk.Frame, tk.Label, tk.Label, tk.Label]] = []
@@ -115,6 +126,7 @@ class MainWindow:
             self.select_tab(idx)
 
         self._refresh_empty_state()
+        self._sync_controls_from_active()
         self._schedule_poll()
         self._schedule_drop_poll()
         if self.prefs.check_updates_on_startup and getattr(sys, "frozen", False):
@@ -273,6 +285,17 @@ class MainWindow:
             variable=self.hide_menu_var,
             command=self._toggle_menu_visibility,
         )
+        self.theme_var = tk.StringVar(value=self.palette.name)
+        theme_menu = tk.Menu(view_menu, tearoff=0)
+        for t_palette in get_available_themes():
+            theme_menu.add_radiobutton(
+                label=t_palette.label,
+                variable=self.theme_var,
+                value=t_palette.name,
+                command=lambda tn=t_palette.name: self._select_theme(tn),
+            )
+        self.theme_menu = theme_menu
+        view_menu.add_cascade(label="Theme", menu=theme_menu)
         view_menu.add_separator()
         view_menu.add_command(label="Top Half", command=lambda: self._tile_vertical_slice(0, 2))
         view_menu.add_command(label="Bottom Half", command=lambda: self._tile_vertical_slice(1, 2))
@@ -420,7 +443,11 @@ class MainWindow:
         if self.prefs.hide_main_menu:
             self.root.config(menu="")
             self.custom_menubar.pack_forget()
+            if hasattr(self, "menu_hamburger_btn"):
+                self.menu_hamburger_btn.pack(side=tk.LEFT, padx=(0, 4), before=self.open_tool_btn)
             return
+        if hasattr(self, "menu_hamburger_btn"):
+            self.menu_hamburger_btn.pack_forget()
         if self.palette.name == "light":
             self.custom_menubar.pack_forget()
             self.root.config(menu=self.menubar)
@@ -429,21 +456,82 @@ class MainWindow:
             self.custom_menubar.pack(side=tk.TOP, fill=tk.X, before=self.toolbar)
 
     def _build_layout(self) -> None:
-        # Single compact classic toolbar with inline status field
-        self.toolbar = ttk.Frame(self.root, style="Surface.TFrame", padding=(3, 2))
+        # Compact Modern Classic Pro toolbar
+        self.toolbar = ttk.Frame(self.root, style="Surface.TFrame", padding=(6, 4))
         self.toolbar.pack(side=tk.TOP, fill=tk.X)
+        self._toolbar_sep = tk.Frame(self.root, bg=self.palette.border, height=1)
+        self._toolbar_sep.pack(side=tk.TOP, fill=tk.X)
         self._sync_menubar_visibility()
 
-        ttk.Button(
-            self.toolbar, text="Open", style="Tool.TButton", command=self._open_file_dialog
-        ).pack(side=tk.LEFT, padx=(0, 2))
-        ttk.Button(
-            self.toolbar, text="Highlighting", style="Tool.TButton", command=self._open_highlighting_dialog
-        ).pack(side=tk.LEFT, padx=(0, 2))
-        self.split_btn = ttk.Button(
-            self.toolbar, text="Split", style="Tool.TButton", command=self._toggle_split_view
+        self.menu_hamburger_btn = ttk.Button(
+            self.toolbar,
+            text="☰",
+            style="Tool.TButton",
+            width=3,
+            command=self._toggle_menu_shortcut,
         )
-        self.split_btn.pack(side=tk.LEFT, padx=(0, 4))
+        self.open_tool_btn = ttk.Button(
+            self.toolbar,
+            text="Open",
+            style="Tool.TButton",
+            compound=tk.LEFT,
+            command=self._open_file_dialog,
+        )
+        self.open_tool_btn.pack(side=tk.LEFT, padx=(0, 2))
+        self.pause_tool_btn = ttk.Button(
+            self.toolbar,
+            text="Pause",
+            style="Tool.TButton",
+            compound=tk.LEFT,
+            command=self._toggle_pause,
+        )
+        self.pause_tool_btn.pack(side=tk.LEFT, padx=(0, 2))
+        self.reload_tool_btn = ttk.Button(
+            self.toolbar,
+            text="Reload",
+            style="Tool.TButton",
+            compound=tk.LEFT,
+            command=self._reload_active_tab,
+        )
+        self.reload_tool_btn.pack(side=tk.LEFT, padx=(0, 2))
+        self.clear_tool_btn = ttk.Button(
+            self.toolbar,
+            text="Clear",
+            style="Tool.TButton",
+            compound=tk.LEFT,
+            command=self._clear_active_view,
+        )
+        self.clear_tool_btn.pack(side=tk.LEFT, padx=(0, 6))
+
+        self.hl_tool_btn = ttk.Button(
+            self.toolbar,
+            text="Highlighting",
+            style="Tool.TButton",
+            compound=tk.LEFT,
+            command=self._open_highlighting_dialog,
+        )
+        self.hl_tool_btn.pack(side=tk.LEFT, padx=(0, 2))
+        self.preset_combo = ttk.Combobox(
+            self.toolbar,
+            textvariable=self.active_highlight_preset_var,
+            values=list(self.prefs.highlight_presets.keys()),
+            state="readonly",
+            width=14,
+        )
+        self.preset_combo.pack(side=tk.LEFT, padx=(0, 6))
+        self.preset_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda _e: self._select_highlight_preset(self.active_highlight_preset_var.get()),
+        )
+
+        self.split_btn = ttk.Button(
+            self.toolbar,
+            text="Split",
+            style="Tool.TButton",
+            compound=tk.LEFT,
+            command=self._toggle_split_view,
+        )
+        self.split_btn.pack(side=tk.LEFT, padx=(0, 6))
 
         self.follow_chk = ttk.Checkbutton(
             self.toolbar,
@@ -462,24 +550,11 @@ class MainWindow:
             width=7,
         )
         self.enc_combo.set("UTF-8")
-        self.enc_combo.pack(side=tk.LEFT, padx=(0, 4))
+        self.enc_combo.pack(side=tk.RIGHT, padx=(4, 0))
         self.enc_combo.bind(
             "<<ComboboxSelected>>",
             lambda _e: self._set_active_encoding(self.encoding_var.get().lower()),
         )
-
-        self.info_bar = tk.Label(
-            self.toolbar,
-            text="Select a log file to view...",
-            anchor="w",
-            padx=6,
-            pady=2,
-            bg=self.palette.bg_info_bar,
-            fg=self.palette.fg_primary,
-            font=("Segoe UI", 9),
-        )
-        self._apply_info_bar_chrome()
-        self.info_bar.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         # Optional update notification banner (shown only when an update is available)
         self.update_banner = tk.Frame(self.root, bg=self.palette.banner_bg, padx=8, pady=4)
@@ -505,7 +580,121 @@ class MainWindow:
             command=self._open_update_dialog_from_banner,
         ).pack(side=tk.RIGHT, padx=(4, 0))
 
-        # Main workspace container (goes all the way to the bottom)
+        # Bottom interactive Status Bar (packed before workspace so it always stays pinned)
+        self._status_sep = tk.Frame(self.root, bg=self.palette.border, height=1)
+        self._status_sep.pack(side=tk.BOTTOM, fill=tk.X)
+        self.status_bar = tk.Frame(self.root, bg=self.palette.bg_surface, height=24)
+        self.status_bar.pack(side=tk.BOTTOM, fill=tk.X)
+
+        self.live_badge = tk.Label(
+            self.status_bar,
+            text="● LIVE",
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=2,
+            cursor="hand2",
+            bg=self.palette.bg_surface,
+            fg=self.palette.status_unchanged,
+        )
+        self.live_badge.pack(side=tk.LEFT, padx=(4, 2), pady=1)
+        self.live_badge.bind("<Button-1>", lambda _e: self._toggle_pause())
+
+        self.info_bar = tk.Label(
+            self.status_bar,
+            text="Select a log file to view...",
+            anchor="w",
+            padx=6,
+            pady=2,
+            bg=self.palette.bg_surface,
+            fg=self.palette.fg_muted,
+            font=("Segoe UI", 8),
+        )
+        self._apply_info_bar_chrome()
+        self.info_bar.pack(side=tk.LEFT, fill=tk.X, expand=True, pady=1)
+
+        # Right-side interactive status bar pills (packed right-to-left)
+        self.sb_theme_btn = tk.Label(
+            self.status_bar,
+            text=f" {self.palette.label}",
+            compound=tk.LEFT,
+            font=("Segoe UI", 8),
+            padx=6,
+            pady=2,
+            cursor="hand2",
+            bg=self.palette.bg_surface,
+            fg=self.palette.fg_muted,
+        )
+        self.sb_theme_btn.pack(side=tk.RIGHT, padx=(2, 4), pady=1)
+        self.sb_theme_btn.bind("<Button-1>", self._show_theme_quick_menu)
+
+        self.sb_enc_btn = tk.Label(
+            self.status_bar,
+            text="UTF-8",
+            font=("Segoe UI", 8),
+            padx=6,
+            pady=2,
+            cursor="hand2",
+            bg=self.palette.bg_surface,
+            fg=self.palette.fg_muted,
+        )
+        self.sb_enc_btn.pack(side=tk.RIGHT, padx=2, pady=1)
+        self.sb_enc_btn.bind("<Button-1>", lambda _e: self._cycle_encoding())
+
+        self.sb_line_btn = tk.Label(
+            self.status_bar,
+            text="#",
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=2,
+            cursor="hand2",
+            bg=self.palette.bg_surface,
+            fg=self.palette.fg_primary if self.prefs.show_line_markers else self.palette.fg_muted,
+        )
+        self.sb_line_btn.pack(side=tk.RIGHT, padx=2, pady=1)
+        self.sb_line_btn.bind("<Button-1>", lambda _e: self._toggle_line_numbers())
+
+        self.sb_wrap_btn = tk.Label(
+            self.status_bar,
+            text="Wrap",
+            font=("Segoe UI", 8),
+            padx=6,
+            pady=2,
+            cursor="hand2",
+            bg=self.palette.bg_surface,
+            fg=self.palette.fg_primary if self.prefs.wrap_column > 0 else self.palette.fg_muted,
+        )
+        self.sb_wrap_btn.pack(side=tk.RIGHT, padx=2, pady=1)
+        self.sb_wrap_btn.bind("<Button-1>", lambda _e: self._toggle_wrap())
+
+        self.sb_warn_badge = tk.Label(
+            self.status_bar,
+            text="WARN 0",
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=2,
+            cursor="hand2",
+            bg=self.palette.bg_surface,
+            fg=self.palette.status_changed,
+        )
+        self.sb_warn_badge.pack(side=tk.RIGHT, padx=2, pady=1)
+        self.sb_warn_badge.bind("<Button-1>", lambda _e: self._filter_severity("WARN"))
+
+        self.sb_err_badge = tk.Label(
+            self.status_bar,
+            text="ERR 0",
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=2,
+            cursor="hand2",
+            bg=self.palette.bg_surface,
+            fg=self.palette.status_error,
+        )
+        self.sb_err_badge.pack(side=tk.RIGHT, padx=2, pady=1)
+        self.sb_err_badge.bind("<Button-1>", lambda _e: self._filter_severity("ERROR"))
+
+        self._apply_toolbar_icons()
+
+        # Main workspace container
         self.workspace = ttk.Frame(self.root)
         self.workspace.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
@@ -523,8 +712,9 @@ class MainWindow:
         )
         self._pack_tab_strip()
 
-        # Minimal neutral empty canvas when no file is open
+        # Useful empty state with quick open + recent files
         self.empty_frame = tk.Frame(self.content_area, bg=self.palette.bg_empty)
+        self._render_empty_state()
 
     def _get_tab_group(self, tab: LogViewerTab) -> str:
         return self.prefs.file_groups.get(tab.file_path, "")
@@ -657,6 +847,9 @@ class MainWindow:
         tab.on_focus = lambda t=tab: self._on_tab_focused(t)
         tab.on_change_split = self._open_split_dialog
         tab.on_close_split = lambda: self.set_split_mode("none")
+        tab.on_swap_split = self.swap_split_panes
+        tab.on_toggle_sync_scroll = self._toggle_split_sync_scroll
+        tab.on_scroll_sync = lambda frac, src=tab: self._on_tab_scroll_sync(src, frac)
         resolved_encoding = (
             encoding
             if encoding is not None
@@ -876,6 +1069,8 @@ class MainWindow:
         t1 = self.tabs[p1]
         t0.set_pane_focus(self.focused_pane == 0)
         t1.set_pane_focus(self.focused_pane == 1)
+        t0.set_sync_scroll_state(self.split_sync_scroll)
+        t1.set_sync_scroll_state(self.split_sync_scroll)
         self.split_paned.add(t0, stretch="always")
         self.split_paned.add(t1, stretch="always")
 
@@ -1168,10 +1363,12 @@ class MainWindow:
         )
         if self.palette.name == "light":
             apply_menu_theme(menu, self.palette)
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
+            try:
+                menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                menu.grab_release()
+        else:
+            self._menu_popup.show(menu, event.x_root, event.y_root)
 
     def _render_tab_strip(self) -> None:
         self._cancel_tab_animation()
@@ -1247,6 +1444,25 @@ class MainWindow:
                 cursor="hand2",
             )
             lbl.pack(side=tk.LEFT)
+            err_cnt = getattr(tab, "error_count", 0)
+            warn_cnt = getattr(tab, "warn_count", 0)
+            badge_widgets: List[tk.Widget] = []
+            if not is_combined_split and (err_cnt > 0 or warn_cnt > 0):
+                badge_text = f" {err_cnt}E" if err_cnt > 0 else ""
+                if warn_cnt > 0:
+                    badge_text += f" {warn_cnt}W"
+                badge_fg = self.palette.status_error if err_cnt > 0 else self.palette.status_changed
+                sev_lbl = tk.Label(
+                    body,
+                    text=badge_text.strip(),
+                    fg=badge_fg,
+                    bg=bg,
+                    font=("Segoe UI", 7, "bold"),
+                    cursor="hand2",
+                    padx=3,
+                )
+                sev_lbl.pack(side=tk.LEFT, padx=(3, 0))
+                badge_widgets.append(sev_lbl)
             close_lbl = tk.Label(
                 body,
                 text="×",
@@ -1259,18 +1475,40 @@ class MainWindow:
             close_lbl.pack(side=tk.LEFT, padx=(4, 0))
             self._tab_pill_widgets.append((body, dot, lbl, close_lbl))
 
-            for widget in (pill, body, dot, lbl, *group_widgets):
+            for widget in (pill, body, dot, lbl, *badge_widgets, *group_widgets):
                 widget.bind("<ButtonPress-1>", lambda e, p=pill: self._on_tab_press(e, self._tab_pills.index(p)))
                 widget.bind("<B1-Motion>", self._on_tab_drag)
                 widget.bind("<ButtonRelease-1>", self._on_tab_release)
                 widget.bind("<Button-3>", lambda e, p=pill: self._show_tab_context_menu(e, self._visible_tab_indices[self._tab_pills.index(p)]))
-            for widget in (pill, body, dot, lbl, close_lbl, *group_widgets):
+            for widget in (pill, body, dot, lbl, close_lbl, *badge_widgets, *group_widgets):
                 widget.bind("<Button-2>", lambda _e, p=pill: self._close_tab_by_pill(p))
                 widget.bind("<Enter>", lambda _e, p=pill: self._on_tab_enter(p))
                 widget.bind("<Leave>", lambda _e, p=pill: self._on_tab_leave(p))
             close_lbl.bind("<Button-1>", lambda _e, p=pill: self._close_tab_by_pill(p))
             close_lbl.bind("<Enter>", lambda _e, c=close_lbl: self._on_close_enter(c), add="+")
             close_lbl.bind("<Leave>", lambda _e, p=pill, c=close_lbl: self._on_close_leave(p, c), add="+")
+
+        # Quick '+' button at end of tab strip
+        plus_btn = tk.Label(
+            self.tab_strip,
+            text="+",
+            bg=self.palette.bg_surface,
+            fg=self.palette.fg_muted,
+            font=("Segoe UI", 10, "bold"),
+            padx=7,
+            pady=1,
+            cursor="hand2",
+        )
+        plus_btn.pack(side=tk.LEFT, padx=(4, 2), pady=(2, 2))
+        plus_btn.bind("<Button-1>", lambda _e: self._open_file_dialog())
+        plus_btn.bind(
+            "<Enter>",
+            lambda _e, b=plus_btn: b.configure(bg=self.palette.bg_elevated, fg=self.palette.fg_primary),
+        )
+        plus_btn.bind(
+            "<Leave>",
+            lambda _e, b=plus_btn: b.configure(bg=self.palette.bg_surface, fg=self.palette.fg_muted),
+        )
 
     def _build_fixed_group_button(self) -> None:
         """Render a fixed Chrome-style 2x2 Tab Groups icon button on the left of tab_strip."""
@@ -1974,7 +2212,128 @@ class MainWindow:
         if self.tabs:
             self.empty_frame.pack_forget()
         else:
+            self._render_empty_state()
             self.empty_frame.pack(fill=tk.BOTH, expand=True)
+
+    def _render_empty_state(self) -> None:
+        for child in self.empty_frame.winfo_children():
+            child.destroy()
+        bg = self.palette.bg_editor if self.palette.name != "light" else self.palette.bg_surface
+        self.empty_frame.configure(bg=bg)
+
+        card = tk.Frame(
+            self.empty_frame,
+            bg=self.palette.bg_surface if self.palette.name != "light" else self.palette.bg_elevated,
+            highlightthickness=1,
+            highlightbackground=self.palette.border,
+            padx=32,
+            pady=24,
+        )
+        card.place(relx=0.5, rely=0.5, anchor="center")
+        card_bg = card.cget("bg")
+
+        tk.Label(
+            card,
+            text="PulseTail",
+            font=("Segoe UI", 18, "bold"),
+            bg=card_bg,
+            fg=self.palette.fg_primary,
+        ).pack(pady=(0, 4))
+        tk.Label(
+            card,
+            text="Open a log file or drag & drop files anywhere on this window.",
+            font=("Segoe UI", 9),
+            bg=card_bg,
+            fg=self.palette.fg_muted,
+        ).pack(pady=(0, 14))
+
+        ttk.Button(
+            card,
+            text="Open Log File...",
+            style="Accent.TButton",
+            command=self._open_file_dialog,
+        ).pack(pady=(0, 14))
+
+        existing_recents = [p for p in self.prefs.recent_files if os.path.exists(p)][:6]
+        if existing_recents:
+            tk.Frame(card, bg=self.palette.border, height=1).pack(fill=tk.X, pady=(0, 10))
+            tk.Label(
+                card,
+                text="Recent Files",
+                font=("Segoe UI", 9, "bold"),
+                bg=card_bg,
+                fg=self.palette.fg_primary,
+                anchor="w",
+            ).pack(fill=tk.X, pady=(0, 6))
+            for path in existing_recents:
+                row = tk.Label(
+                    card,
+                    text=f"  {os.path.basename(path)}   —   {path}",
+                    font=("Segoe UI", 8),
+                    bg=card_bg,
+                    fg=self.palette.accent,
+                    anchor="w",
+                    cursor="hand2",
+                    padx=4,
+                    pady=2,
+                )
+                row.pack(fill=tk.X)
+                row.bind("<Button-1>", lambda _e, p=path: self.open_file(p, activate=True))
+                row.bind(
+                    "<Enter>",
+                    lambda _e, r=row: r.configure(bg=self.palette.bg_elevated),
+                )
+                row.bind(
+                    "<Leave>",
+                    lambda _e, r=row, cb=card_bg: r.configure(bg=cb),
+                )
+
+    def _apply_toolbar_icons(self) -> None:
+        fg = self.palette.fg_primary
+        muted = self.palette.fg_muted
+        icon_map = (
+            (self.open_tool_btn, "open", fg),
+            (self.reload_tool_btn, "reload", fg),
+            (self.clear_tool_btn, "clear", fg),
+            (self.hl_tool_btn, "highlight", self.palette.accent),
+            (self.split_btn, "split", fg),
+        )
+        for btn, icon_name, color in icon_map:
+            img = get_icon(self.root, icon_name, color)
+            if img is not None:
+                btn.configure(image=img)
+        theme_img = get_icon(self.root, "theme", muted)
+        if theme_img is not None:
+            self.sb_theme_btn.configure(image=theme_img)
+        self._update_pause_button_visual()
+
+    def _update_pause_button_visual(self) -> None:
+        tab = self._active_tab()
+        is_paused = bool(tab and tab.paused)
+        icon_name = "play" if is_paused else "pause"
+        color = self.palette.status_changed if is_paused else self.palette.fg_primary
+        img = get_icon(self.root, icon_name, color)
+        self.pause_tool_btn.configure(text="Resume" if is_paused else "Pause")
+        if img is not None:
+            self.pause_tool_btn.configure(image=img)
+
+    def _toggle_split_sync_scroll(self) -> None:
+        self.split_sync_scroll = not self.split_sync_scroll
+        for tab in self.tabs:
+            tab.set_sync_scroll_state(self.split_sync_scroll)
+
+    def _on_tab_scroll_sync(self, source_tab: LogViewerTab, fraction: float) -> None:
+        if not self.split_sync_scroll or self.split_mode == "none" or self._syncing_scroll:
+            return
+        self._syncing_scroll = True
+        try:
+            for idx in self.split_indices:
+                if 0 <= idx < len(self.tabs):
+                    other = self.tabs[idx]
+                    if other is not source_tab:
+                        other.sync_scroll_to(fraction)
+        finally:
+            self._syncing_scroll = False
 
     # ------------------------------------------------------------------
     # Polling & Active Tab Controls
@@ -2110,19 +2469,51 @@ class MainWindow:
 
     def _sync_controls_from_active(self) -> None:
         tab = self._active_tab()
+        self._update_pause_button_visual()
+        self.sb_wrap_btn.configure(
+            fg=self.palette.accent if self.prefs.wrap_column > 0 else self.palette.fg_muted,
+            font=("Segoe UI", 8, "bold" if self.prefs.wrap_column > 0 else "normal"),
+        )
+        self.sb_line_btn.configure(
+            fg=self.palette.accent if self.prefs.show_line_markers else self.palette.fg_muted,
+        )
+        self.sb_theme_btn.configure(text=f" {self.palette.label}")
+
         if tab is None:
             self.follow_var.set(True)
             self.encoding_var.set("UTF-8")
+            self.sb_enc_btn.configure(text="UTF-8")
+            self.sb_err_badge.configure(text="ERR 0", fg=self.palette.fg_muted)
+            self.sb_warn_badge.configure(text="WARN 0", fg=self.palette.fg_muted)
+            self.live_badge.configure(text="● IDLE", fg=self.palette.fg_muted)
             if self._status_flash_job is None:
                 self.info_bar.configure(
                     text="Select a log file to view...",
-                    bg=self.palette.bg_info_bar,
-                    fg=self.palette.fg_primary,
+                    bg=self.palette.bg_surface,
+                    fg=self.palette.fg_muted,
                 )
             return
 
         self.follow_var.set(tab.follow_tail)
-        self.encoding_var.set(tab.encoding.upper())
+        enc_label = tab.encoding.upper()
+        self.encoding_var.set(enc_label)
+        self.sb_enc_btn.configure(text=enc_label)
+
+        err_cnt = getattr(tab, "error_count", 0)
+        warn_cnt = getattr(tab, "warn_count", 0)
+        self.sb_err_badge.configure(
+            text=f"ERR {err_cnt}",
+            fg=self.palette.status_error if err_cnt > 0 else self.palette.fg_muted,
+        )
+        self.sb_warn_badge.configure(
+            text=f"WARN {warn_cnt}",
+            fg=self.palette.status_changed if warn_cnt > 0 else self.palette.fg_muted,
+        )
+
+        if tab.paused:
+            self.live_badge.configure(text="⏸ PAUSED", fg=self.palette.status_changed)
+        else:
+            self.live_badge.configure(text="● LIVE", fg=self.palette.status_unchanged)
 
         if self._status_flash_job is not None:
             return
@@ -2137,16 +2528,73 @@ class MainWindow:
             info_text = f"{tab.file_path}  —  {tab.line_count} lines, {tab.file_size:,} B"
             if tab.is_filtered:
                 info_text += f"  [Filtered: {tab.visible_line_count}/{tab.total_line_count}]"
-            normal_bg = (
-                self.palette.bg_editor
-                if self.palette.name != "light"
-                else self.palette.bg_elevated
-            )
             self.info_bar.configure(
                 text=info_text,
-                bg=normal_bg,
+                bg=self.palette.bg_surface,
                 fg=self.palette.fg_primary,
             )
+
+    def _toggle_wrap(self) -> None:
+        self.prefs.wrap_column = 0 if self.prefs.wrap_column > 0 else 80
+        for tab in self.tabs:
+            tab.apply_preferences(self.prefs, self.palette)
+        self._sync_controls_from_active()
+
+    def _toggle_line_numbers(self) -> None:
+        self.prefs.show_line_markers = not self.prefs.show_line_markers
+        for tab in self.tabs:
+            tab.apply_preferences(self.prefs, self.palette)
+        self._sync_controls_from_active()
+
+    def _cycle_encoding(self) -> None:
+        order = ("utf-8", "ansi", "ascii")
+        tab = self._active_tab()
+        cur = tab.encoding if tab is not None else self.encoding_var.get().lower()
+        nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "utf-8"
+        self._set_active_encoding(nxt)
+
+    def _filter_severity(self, term: str) -> None:
+        tab = self._active_tab()
+        if tab is None:
+            return
+        tab.open_search_bar(filter_mode=True)
+        if term == "ERROR":
+            tab.search_bar.regex_var.set(True)
+            tab.search_bar.query_var.set("ERROR|FATAL|EXCEPTION|CRITICAL")
+        else:
+            tab.search_bar.regex_var.set(False)
+            tab.search_bar.query_var.set(term)
+        tab.search_bar._emit_now()
+
+    def _select_theme(self, theme_name: str) -> None:
+        self.prefs.theme = theme_name
+        if hasattr(self, "theme_var"):
+            self.theme_var.set(theme_name)
+        self._apply_palette_and_preferences()
+
+    def _show_theme_quick_menu(self, event: tk.Event) -> None:
+        if self._theme_menu is not None:
+            try:
+                self._theme_menu.destroy()
+            except tk.TclError:
+                pass
+        menu = tk.Menu(self.root, tearoff=0)
+        self._theme_menu = menu
+        for t_palette in get_available_themes():
+            menu.add_radiobutton(
+                label=t_palette.label,
+                variable=self.theme_var,
+                value=t_palette.name,
+                command=lambda tn=t_palette.name: self._select_theme(tn),
+            )
+        if self.palette.name == "light":
+            apply_menu_theme(menu, self.palette)
+            try:
+                menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                menu.grab_release()
+        else:
+            self._menu_popup.show(menu, event.x_root, event.y_root - 220)
 
     def _toggle_follow_tail(self) -> None:
         tab = self._active_tab()
@@ -2265,6 +2713,8 @@ class MainWindow:
             self.prefs.highlight_presets = new_presets
             self.prefs.active_highlight_preset = new_active
             self.active_highlight_preset_var.set(new_active)
+            if hasattr(self, "preset_combo"):
+                self.preset_combo.configure(values=list(new_presets.keys()))
 
         HighlightingDialog(
             self.root,
@@ -2286,25 +2736,37 @@ class MainWindow:
         OptionsDialog(self.root, self.prefs, self.palette, on_apply)
 
     def _apply_info_bar_chrome(self) -> None:
-        if self.palette.name == "light":
-            self.info_bar.configure(relief="sunken", bd=1, highlightthickness=0)
-        else:
-            self.info_bar.configure(
-                relief="flat",
-                bd=0,
-                highlightthickness=1,
-                highlightbackground=self.palette.border,
-            )
+        self.info_bar.configure(relief="flat", bd=0, highlightthickness=0)
 
     def _apply_palette_and_preferences(self) -> None:
         self._menu_popup.close()
         self.palette = get_palette(self.prefs.theme)
         self._menu_popup.set_palette(self.palette)
+        if hasattr(self, "theme_var"):
+            self.theme_var.set(self.palette.name)
         apply_ttk_theme(self.root, self.palette)
         apply_menu_theme(self.menubar, self.palette)
         self._style_custom_menubar()
         self._sync_menubar_visibility()
         self._apply_info_bar_chrome()
+        self._toolbar_sep.configure(bg=self.palette.border)
+        self._status_sep.configure(bg=self.palette.border)
+        self.status_bar.configure(bg=self.palette.bg_surface)
+        for w in (
+            self.live_badge,
+            self.sb_err_badge,
+            self.sb_warn_badge,
+            self.sb_wrap_btn,
+            self.sb_line_btn,
+            self.sb_enc_btn,
+            self.sb_theme_btn,
+        ):
+            w.configure(bg=self.palette.bg_surface)
+        self.sb_theme_btn.configure(fg=self.palette.fg_muted)
+        self.sb_enc_btn.configure(fg=self.palette.fg_muted)
+        if hasattr(self, "preset_combo"):
+            self.preset_combo.configure(values=list(self.prefs.highlight_presets.keys()))
+        self._apply_toolbar_icons()
         self.empty_frame.configure(bg=self.palette.bg_empty)
         self.update_banner.configure(bg=self.palette.banner_bg)
         self.update_banner_label.configure(
@@ -2313,6 +2775,8 @@ class MainWindow:
         )
         self._pack_tab_strip()
         self._render_tab_strip()
+        if not self.tabs:
+            self._render_empty_state()
         for tab in self.tabs:
             tab.apply_preferences(self.prefs, self.palette)
         self._layout_content_panes()
@@ -2393,6 +2857,7 @@ class MainWindow:
         if self._status_flash_job is not None:
             self.root.after_cancel(self._status_flash_job)
         self._drop_handler.detach()
+        clear_icon_cache(self.root)
         self._capture_session_state()
         try:
             PreferencesManager.save_to_file(self.prefs, self.config_path)

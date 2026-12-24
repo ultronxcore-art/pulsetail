@@ -7,6 +7,7 @@ from tkinter import ttk
 from typing import Callable, Optional
 
 from ..search import SearchQuery
+from .icons import get_icon
 from .theme import ThemePalette
 
 
@@ -57,21 +58,38 @@ class SearchBar(ttk.Frame):
             self, text="Next", style="Tool.TButton", command=self._trigger_next
         ).pack(side=tk.LEFT, padx=(0, 6))
 
-        ttk.Checkbutton(
-            self, text="Aa", style="Surface.TCheckbutton", variable=self.case_var, command=self._on_toggle
-        ).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Checkbutton(
-            self, text=".*", style="Surface.TCheckbutton", variable=self.regex_var, command=self._on_toggle
-        ).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Checkbutton(
-            self, text="Filter", style="Surface.TCheckbutton", variable=self.filter_var, command=self._on_toggle
-        ).pack(side=tk.LEFT, padx=(0, 8))
+        self.case_btn = ttk.Button(
+            self,
+            text="Aa",
+            style="Pill.TButton",
+            compound=tk.LEFT,
+            command=lambda: self._toggle_var(self.case_var),
+        )
+        self.case_btn.pack(side=tk.LEFT, padx=(0, 3))
+        self.regex_btn = ttk.Button(
+            self,
+            text=".*",
+            style="Pill.TButton",
+            compound=tk.LEFT,
+            command=lambda: self._toggle_var(self.regex_var),
+        )
+        self.regex_btn.pack(side=tk.LEFT, padx=(0, 3))
+        self.filter_btn = ttk.Button(
+            self,
+            text="Filter",
+            style="Pill.TButton",
+            compound=tk.LEFT,
+            command=lambda: self._toggle_var(self.filter_var),
+        )
+        self.filter_btn.pack(side=tk.LEFT, padx=(0, 8))
 
         self.status_label = tk.Label(
             self,
             text="",
             anchor="w",
-            font=("Segoe UI", 9),
+            padx=6,
+            pady=1,
+            font=("Segoe UI", 8, "bold"),
         )
         self.status_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
@@ -81,10 +99,34 @@ class SearchBar(ttk.Frame):
 
     def _bind_events(self) -> None:
         self.query_var.trace_add("write", self._on_query_write)
+        self.case_var.trace_add("write", lambda *_a: self._sync_pill_styles())
+        self.regex_var.trace_add("write", lambda *_a: self._sync_pill_styles())
+        self.filter_var.trace_add("write", lambda *_a: self._sync_pill_styles())
         self.entry.bind("<Return>", self._handle_return)
         self.entry.bind("<Shift-Return>", self._handle_shift_return)
         self.entry.bind("<Escape>", self._handle_escape)
         self.bind("<Destroy>", self._handle_destroy)
+
+    def _toggle_var(self, var: tk.BooleanVar) -> None:
+        var.set(not var.get())
+        self._on_toggle()
+
+    def _sync_pill_styles(self) -> None:
+        specs = (
+            (self.case_btn, self.case_var.get(), "case"),
+            (self.regex_btn, self.regex_var.get(), "regex"),
+            (self.filter_btn, self.filter_var.get(), "filter"),
+        )
+        for btn, active, icon_name in specs:
+            btn.configure(style="PillActive.TButton" if active else "Pill.TButton")
+            fg = (
+                self.palette.selection_fg
+                if active and self.palette.name != "light"
+                else (self.palette.accent if active else self.palette.fg_muted)
+            )
+            img = get_icon(self, icon_name, fg)
+            if img is not None:
+                btn.configure(image=img)
 
     def _cancel_debounce(self) -> None:
         if self._debounce_job is not None:
@@ -167,10 +209,11 @@ class SearchBar(ttk.Frame):
         self.status_label.configure(text=text, fg=fg)
 
     def apply_palette(self, palette: ThemePalette) -> None:
-        """Apply theme palette colors to non-ttk status label."""
+        """Apply theme palette colors to non-ttk status label and pill icons."""
         self.palette = palette
         fg = palette.status_error if self._is_error else palette.fg_muted
         self.status_label.configure(bg=palette.bg_surface, fg=fg)
+        self._sync_pill_styles()
 
     def reset_filter(self) -> None:
         """Reset filter mode to False without triggering change callbacks."""

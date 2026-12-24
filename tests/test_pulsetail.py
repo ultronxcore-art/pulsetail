@@ -1996,5 +1996,81 @@ class TestTabGroupsAndQuickSwitcher(unittest.TestCase):
                 app._on_close_app()
 
 
+class TestModernClassicPro(unittest.TestCase):
+    def test_status_bar_severity_counts_and_empty_state(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "cfg.json")
+            log_path = os.path.join(tmp, "sev.log")
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write("INFO start\nWARN low disk\nERROR boom\nFATAL crash\n")
+
+            root = tk.Tk()
+            root.withdraw()
+            app = MainWindow(root, parse_args(["--config", cfg_path]))
+            try:
+                # Empty state renders brand title & open button
+                self.assertEqual(app.live_badge.cget("text"), "● IDLE")
+                app.open_file(log_path, activate=True)
+                tab = app.tabs[0]
+                self.assertEqual(tab.error_count, 2)
+                self.assertEqual(tab.warn_count, 1)
+                self.assertEqual(app.sb_err_badge.cget("text"), "ERR 2")
+                self.assertEqual(app.sb_warn_badge.cget("text"), "WARN 1")
+                self.assertEqual(app.live_badge.cget("text"), "● LIVE")
+
+                # Pause toggles LIVE/PAUSED badge & button text
+                app._toggle_pause()
+                self.assertTrue(tab.paused)
+                self.assertEqual(app.live_badge.cget("text"), "⏸ PAUSED")
+                self.assertEqual(app.pause_tool_btn.cget("text"), "Resume")
+
+                # Toggle wrap, line numbers, encoding cycle, and severity filter
+                app._toggle_wrap()
+                self.assertGreater(app.prefs.wrap_column, 0)
+                app._toggle_line_numbers()
+                self.assertFalse(app.prefs.show_line_markers)
+                app._cycle_encoding()
+                self.assertEqual(tab.encoding, "ansi")
+                app._filter_severity("ERROR")
+                self.assertTrue(tab.is_filtered)
+                self.assertEqual(tab.visible_line_count, 2)
+            finally:
+                app._on_close_app()
+
+    def test_context_menu_search_selection_and_live_preview(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = os.path.join(tmp, "ctx.log")
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write("alpha token\nbeta value\nalpha again\n")
+            root = tk.Tk()
+            root.withdraw()
+            self.addCleanup(root.destroy)
+
+            tab = LogViewerTab(
+                root,
+                log_path,
+                AppPreferences(),
+                HighlightEngine(AppPreferences().highlight_rules),
+                DARK_THEME,
+            )
+            tab.poll_and_update()
+            tab.text.tag_add(tk.SEL, "1.0", "1.5")
+            tab.search_selection(filter_mode=True)
+            self.assertTrue(tab.is_filtered)
+            self.assertEqual(tab.search_bar.query_var.get(), "alpha")
+            self.assertEqual(tab.visible_line_count, 2)
+
+            dlg = HighlightingDialog(
+                root,
+                rules=[HighlightRule(pattern="ERROR", fg_color="#FF0000", bg_color="#110000")],
+                palette=DARK_THEME,
+                on_apply=lambda _r: None,
+            )
+            self.assertIn("ERROR", dlg.preview_label.cget("text"))
+            dlg.pattern_var.set("TIMEOUT")
+            self.assertIn("TIMEOUT", dlg.preview_label.cget("text"))
+            dlg.destroy()
+
+
 if __name__ == "__main__":
     unittest.main()

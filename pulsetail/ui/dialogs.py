@@ -214,6 +214,27 @@ class HighlightingDialog(tk.Toplevel):
             row=8, column=0, columnspan=2, sticky="ew", pady=(12, 0)
         )
 
+        # Live rule preview (rows 9-10 so existing grid indices 6-8 stay intact)
+        ttk.Label(right, text="Live Preview:").grid(row=9, column=0, columnspan=2, sticky="w", pady=(12, 2))
+        self.preview_label = tk.Label(
+            right,
+            text="2026-12-24 10:45:00  Sample log line",
+            anchor="w",
+            padx=8,
+            pady=6,
+            font=("Consolas", 9),
+            bg=self.palette.bg_editor,
+            fg=self.palette.fg_primary,
+            highlightthickness=1,
+            highlightbackground=self.palette.border,
+        )
+        self.preview_label.grid(row=10, column=0, columnspan=2, sticky="ew")
+
+        for var in (self.pattern_var, self.fg_var, self.bg_var):
+            var.trace_add("write", lambda *_a: self._update_live_preview())
+        for var in (self.ignore_case_var, self.invert_var, self.regex_var, self.enabled_var):
+            var.trace_add("write", lambda *_a: self._update_live_preview())
+
         # Bottom action bar
         bottom = ttk.Frame(main)
         bottom.grid(row=2, column=0, columnspan=2, sticky="e", pady=(12, 0))
@@ -341,6 +362,29 @@ class HighlightingDialog(tk.Toplevel):
         self.invert_var.set(rule.invert_match)
         self.regex_var.set(rule.use_regex)
         self.enabled_var.set(rule.enabled)
+        self._update_live_preview()
+
+    def _update_live_preview(self) -> None:
+        if not hasattr(self, "preview_label"):
+            return
+        pattern = self.pattern_var.get()
+        fg, bg = resolve_highlight_colors(self.fg_var.get(), self.bg_var.get(), self.palette)
+        sample = f"2026-12-24 10:45:00  [{pattern or 'INFO'}] Sample log line"
+        if self.enabled_var.get():
+            if self.regex_var.get() and HighlightEngine.validate_regex(pattern) is not None:
+                self.preview_label.configure(
+                    text="Invalid regex pattern",
+                    bg=self.palette.status_error_bg,
+                    fg=self.palette.status_error_fg,
+                )
+                return
+            self.preview_label.configure(text=sample, bg=bg, fg=fg)
+        else:
+            self.preview_label.configure(
+                text=f"(disabled) {sample}",
+                bg=self.palette.bg_editor,
+                fg=self.palette.fg_muted,
+            )
 
     def _commit_editor(self) -> bool:
         if not (0 <= self.selected_idx < len(self.rules)):
@@ -439,15 +483,25 @@ class OptionsDialog(tk.Toplevel):
         self.on_apply = on_apply
 
         self._build_ui()
-        _finalize_dialog(self, parent, palette, 520, 545, grab=True)
+        _finalize_dialog(self, parent, palette, 540, 360, grab=True)
 
     def _build_ui(self) -> None:
         container = ttk.Frame(self, padding=12)
         container.pack(fill=tk.BOTH, expand=True)
 
-        # Font group
-        font_grp = ttk.LabelFrame(container, text="Font & Typography", padding=10)
-        font_grp.pack(fill=tk.X, pady=(0, 8))
+        notebook = ttk.Notebook(container)
+        notebook.pack(fill=tk.BOTH, expand=True)
+
+        tab_view = ttk.Frame(notebook, padding=12)
+        tab_tail = ttk.Frame(notebook, padding=12)
+        tab_win = ttk.Frame(notebook, padding=12)
+        notebook.add(tab_view, text="Font & View")
+        notebook.add(tab_tail, text="Follow & Tabs")
+        notebook.add(tab_win, text="Window & Theme")
+
+        # --- Tab 1: Font & View ---
+        font_grp = ttk.LabelFrame(tab_view, text="Font & Typography", padding=10)
+        font_grp.pack(fill=tk.X, pady=(0, 10))
 
         families = sorted(set(tkfont.families()))
         self.font_family_var = tk.StringVar(value=self.prefs.font_family)
@@ -462,14 +516,13 @@ class OptionsDialog(tk.Toplevel):
         ttk.Spinbox(font_grp, from_=6, to=36, textvariable=self.font_size_var, width=6).grid(
             row=0, column=3, sticky="w"
         )
-        ttk.Label(font_grp, text="Line spacing:").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(font_grp, text="Line spacing:").grid(row=1, column=0, sticky="w", pady=(8, 0))
         ttk.Spinbox(font_grp, from_=0, to=20, textvariable=self.line_spacing_var, width=6).grid(
-            row=1, column=1, sticky="w", pady=(6, 0)
+            row=1, column=1, sticky="w", pady=(8, 0)
         )
 
-        # Viewing group
-        view_grp = ttk.LabelFrame(container, text="File Viewing", padding=10)
-        view_grp.pack(fill=tk.X, pady=(0, 8))
+        view_grp = ttk.LabelFrame(tab_view, text="File Viewing", padding=10)
+        view_grp.pack(fill=tk.X)
 
         self.update_interval_var = tk.IntVar(value=self.prefs.update_interval_ms)
         self.tab_width_var = tk.IntVar(value=self.prefs.tab_width)
@@ -485,20 +538,20 @@ class OptionsDialog(tk.Toplevel):
         ttk.Spinbox(view_grp, from_=1, to=16, textvariable=self.tab_width_var, width=6).grid(
             row=0, column=3, sticky="w", padx=(6, 0)
         )
-        ttk.Label(view_grp, text="Max lines (0 = unlimited):").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(view_grp, text="Max lines (0 = unlimited):").grid(row=1, column=0, sticky="w", pady=(8, 0))
         ttk.Spinbox(
             view_grp, from_=0, to=1000000, increment=5000, textvariable=self.max_lines_var, width=10
-        ).grid(row=1, column=1, sticky="w", padx=(6, 16), pady=(6, 0))
+        ).grid(row=1, column=1, sticky="w", padx=(6, 16), pady=(8, 0))
         ttk.Checkbutton(view_grp, text="Wrap long lines", variable=self.wrap_lines_var).grid(
-            row=2, column=0, columnspan=2, sticky="w", pady=(6, 0)
+            row=2, column=0, columnspan=2, sticky="w", pady=(8, 0)
         )
         ttk.Checkbutton(view_grp, text="Show line numbers", variable=self.show_markers_var).grid(
-            row=2, column=2, columnspan=2, sticky="w", pady=(6, 0)
+            row=2, column=2, columnspan=2, sticky="w", pady=(8, 0)
         )
 
-        # Follow tail & tabs
-        tail_grp = ttk.LabelFrame(container, text="Follow Tail & Tabs", padding=10)
-        tail_grp.pack(fill=tk.X, pady=(0, 8))
+        # --- Tab 2: Follow & Tabs ---
+        tail_grp = ttk.LabelFrame(tab_tail, text="Follow Tail & Tabs", padding=10)
+        tail_grp.pack(fill=tk.X)
 
         self.auto_activate_var = tk.BooleanVar(value=self.prefs.follow_tail_auto_activate)
         self.deactivate_var = tk.StringVar(value=self.prefs.follow_tail_deactivate.value)
@@ -511,36 +564,36 @@ class OptionsDialog(tk.Toplevel):
             variable=self.auto_activate_var,
         ).grid(row=0, column=0, columnspan=2, sticky="w")
 
-        ttk.Label(tail_grp, text="Deactivate Follow Tail:").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(tail_grp, text="Deactivate Follow Tail:").grid(row=1, column=0, sticky="w", pady=(8, 0))
         ttk.Combobox(
             tail_grp,
             textvariable=self.deactivate_var,
             state="readonly",
             values=[m.value for m in FollowDeactivateMode],
             width=22,
-        ).grid(row=1, column=1, sticky="w", pady=(6, 0), padx=(6, 0))
+        ).grid(row=1, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
 
-        ttk.Label(tail_grp, text="Tab bar position:").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(tail_grp, text="Tab bar position:").grid(row=2, column=0, sticky="w", pady=(8, 0))
         ttk.Combobox(
             tail_grp,
             textvariable=self.tab_pos_var,
             state="readonly",
             values=["top", "bottom"],
             width=12,
-        ).grid(row=2, column=1, sticky="w", pady=(6, 0), padx=(6, 0))
+        ).grid(row=2, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
 
-        ttk.Label(tail_grp, text="Show tabs:").grid(row=3, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(tail_grp, text="Show tabs:").grid(row=3, column=0, sticky="w", pady=(8, 0))
         ttk.Combobox(
             tail_grp,
             textvariable=self.tab_thresh_var,
             state="readonly",
             values=[t.value for t in TabShowThreshold],
             width=16,
-        ).grid(row=3, column=1, sticky="w", pady=(6, 0), padx=(6, 0))
+        ).grid(row=3, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
 
-        # Window & theme
-        win_grp = ttk.LabelFrame(container, text="Window & Appearance", padding=10)
-        win_grp.pack(fill=tk.X, pady=(0, 8))
+        # --- Tab 3: Window & Theme ---
+        win_grp = ttk.LabelFrame(tab_win, text="Window & Appearance", padding=10)
+        win_grp.pack(fill=tk.X)
 
         self.always_on_top_var = tk.BooleanVar(value=self.prefs.always_on_top)
         self.save_pos_var = tk.BooleanVar(value=self.prefs.save_window_position)
@@ -551,23 +604,23 @@ class OptionsDialog(tk.Toplevel):
             row=0, column=0, sticky="w"
         )
         ttk.Checkbutton(win_grp, text="Save window position", variable=self.save_pos_var).grid(
-            row=0, column=1, sticky="w", padx=(12, 0)
+            row=0, column=1, sticky="w", padx=(16, 0)
         )
-        ttk.Label(win_grp, text="Theme:").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(win_grp, text="Theme:").grid(row=1, column=0, sticky="w", pady=(10, 0))
         ttk.Combobox(
             win_grp,
             textvariable=self.theme_var,
             state="readonly",
             values=[theme.label for theme in get_available_themes()],
-            width=18,
-        ).grid(row=1, column=1, sticky="w", pady=(6, 0), padx=(12, 0))
+            width=20,
+        ).grid(row=1, column=1, sticky="w", pady=(10, 0), padx=(16, 0))
         ttk.Checkbutton(
             win_grp, text="Check for updates on startup", variable=self.check_updates_var
-        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(10, 0))
 
         # Buttons
         btns = ttk.Frame(container)
-        btns.pack(fill=tk.X, pady=(8, 0))
+        btns.pack(fill=tk.X, pady=(10, 0))
         ttk.Button(btns, text="Restore Defaults", command=self._restore_defaults).pack(side=tk.LEFT)
         ttk.Button(btns, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
         ttk.Button(btns, text="Apply", style="Accent.TButton", command=self._apply).pack(side=tk.RIGHT)
