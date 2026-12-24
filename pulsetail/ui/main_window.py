@@ -537,14 +537,24 @@ class MainWindow:
     def _compute_visible_tab_indices(self) -> List[int]:
         active_group = self.prefs.active_tab_group
         if not active_group:
-            return list(range(len(self.tabs)))
-        if active_group == "__ungrouped__":
-            return [i for i, t in enumerate(self.tabs) if not self._get_tab_group(t)]
-        matches = [i for i, t in enumerate(self.tabs) if self._get_tab_group(t) == active_group]
-        if not matches and active_group not in self.prefs.tab_groups:
-            self.prefs.active_tab_group = ""
-            return list(range(len(self.tabs)))
-        return matches
+            indices = list(range(len(self.tabs)))
+        elif active_group == "__ungrouped__":
+            indices = [i for i, t in enumerate(self.tabs) if not self._get_tab_group(t)]
+        else:
+            matches = [i for i, t in enumerate(self.tabs) if self._get_tab_group(t) == active_group]
+            if not matches and active_group not in self.prefs.tab_groups:
+                self.prefs.active_tab_group = ""
+                indices = list(range(len(self.tabs)))
+            else:
+                indices = matches
+        if self.split_mode != "none":
+            p0, p1 = self.split_indices
+            if 0 <= p0 < len(self.tabs) and 0 <= p1 < len(self.tabs) and p0 != p1 and p1 in indices:
+                if p0 in indices:
+                    indices.remove(p1)
+                else:
+                    indices[indices.index(p1)] = p0
+        return indices
 
     def _pack_tab_strip(self) -> None:
         self.group_strip.pack_forget()
@@ -646,6 +656,7 @@ class MainWindow:
         )
         tab.on_focus = lambda t=tab: self._on_tab_focused(t)
         tab.on_change_split = self._open_split_dialog
+        tab.on_close_split = lambda: self.set_split_mode("none")
         resolved_encoding = (
             encoding
             if encoding is not None
@@ -1181,12 +1192,16 @@ class MainWindow:
             self._build_fixed_group_button()
         for idx in self._visible_tab_indices:
             tab = self.tabs[idx]
-            is_active = idx == self.active_index
-            is_split_peer = self.split_mode != "none" and idx in self.split_indices
-            bg = self.palette.bg_elevated if (is_active or is_split_peer) else self.palette.bg_surface
+            is_combined_split = (
+                self.split_mode != "none"
+                and idx == self.split_indices[0]
+                and 0 <= self.split_indices[1] < len(self.tabs)
+            )
+            is_active = (self.active_index in self.split_indices) if is_combined_split else (idx == self.active_index)
+            bg = self.palette.bg_elevated if (is_active or is_combined_split) else self.palette.bg_surface
             tab_border = (
                 self.palette.accent
-                if (is_active or is_split_peer) and (self.palette.name != "light" or is_split_peer)
+                if (is_active or is_combined_split) and (self.palette.name != "light" or is_combined_split)
                 else self.palette.border
             )
             pill = tk.Frame(
@@ -1197,12 +1212,7 @@ class MainWindow:
                 highlightthickness=1,
                 highlightbackground=tab_border,
             )
-            is_joined_second = (
-                self.split_mode != "none"
-                and idx in self.split_indices
-                and (idx - 1) in self.split_indices
-            )
-            pill.pack(side=tk.LEFT, padx=(0 if is_joined_second else 3, 0), pady=(3, 3))
+            pill.pack(side=tk.LEFT, padx=(3, 0), pady=(3, 3))
             self._tab_pills.append(pill)
 
             group_name = self._get_tab_group(tab)
@@ -1221,19 +1231,13 @@ class MainWindow:
             dot.pack(side=tk.LEFT, padx=(0, 4))
             self._tab_dots.append(dot)
 
-            if is_split_peer:
-                pane_num = 1 if idx == self.split_indices[0] else 2
-                split_badge = tk.Label(
-                    body,
-                    text=f"[{pane_num}]",
-                    fg=self.palette.accent,
-                    bg=bg,
-                    font=("Segoe UI", 8, "bold"),
-                )
-                split_badge.pack(side=tk.LEFT, padx=(0, 3))
-                group_widgets.append(split_badge)
-
-            name = os.path.basename(tab.file_path) or tab.file_path
+            if is_combined_split:
+                p0, p1 = self.split_indices
+                n0 = os.path.basename(self.tabs[p0].file_path) or self.tabs[p0].file_path
+                n1 = os.path.basename(self.tabs[p1].file_path) or self.tabs[p1].file_path
+                name = f"Split: {n0} | {n1}"
+            else:
+                name = os.path.basename(tab.file_path) or tab.file_path
             lbl = tk.Label(
                 body,
                 text=name,
@@ -1364,7 +1368,11 @@ class MainWindow:
         if pill in self._tab_pills:
             pill_idx = self._tab_pills.index(pill)
             if 0 <= pill_idx < len(self._visible_tab_indices):
-                self.close_tab(self._visible_tab_indices[pill_idx])
+                tab_idx = self._visible_tab_indices[pill_idx]
+                if self.split_mode != "none" and tab_idx == self.split_indices[0]:
+                    self.set_split_mode("none")
+                    return
+                self.close_tab(tab_idx)
 
     def _cancel_tab_leave(self) -> None:
         if self._tab_leave_job is not None:
@@ -1868,6 +1876,11 @@ class MainWindow:
             command=lambda: self._open_split_dialog(primary_index=index),
             state=tk.NORMAL if len(self.tabs) >= 2 else tk.DISABLED,
         )
+        if self.split_mode != "none":
+            menu.add_command(
+                label="Close Split View",
+                command=lambda: self.set_split_mode("none"),
+            )
         menu.add_separator()
         menu.add_command(label="Close", command=lambda: self.close_tab(index))
         menu.add_command(label="Close Others", command=self.close_other_tabs)

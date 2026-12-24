@@ -411,6 +411,15 @@ class TestMainWindowSmoke(unittest.TestCase):
             self.assertEqual(app.tabs[0]._pane_header.winfo_manager(), "grid")
             self.assertIn("one.log", app.tabs[0]._pane_title_label.cget("text"))
             self.assertIn("two.log", app.tabs[1]._pane_title_label.cget("text"))
+            self.assertEqual(app._visible_tab_indices, [0, 2])
+            self.assertEqual(app._tab_pill_widgets[0][2].cget("text"), "Split: one.log | two.log")
+
+            # Closing the combined split pill exits split mode and restores individual tabs
+            app._close_tab_by_pill(app._tab_pills[0])
+            self.assertEqual(app.split_mode, "none")
+            self.assertEqual(len(app.tabs), 3)
+            self.assertEqual(app._visible_tab_indices, [0, 1, 2])
+            app.set_split_mode("horizontal")
 
             # Opening split dialog with a specific tab pre-selects it
             with mock.patch("pulsetail.ui.main_window.SplitViewDialog") as mock_dlg:

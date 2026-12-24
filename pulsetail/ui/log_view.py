@@ -31,6 +31,7 @@ class LogViewerTab(ttk.Frame):
         on_copy: Optional[Callable[[str], None]] = None,
         on_focus: Optional[Callable[[], None]] = None,
         on_change_split: Optional[Callable[[], None]] = None,
+        on_close_split: Optional[Callable[[], None]] = None,
     ) -> None:
         super().__init__(parent)
         self.file_path = os.path.abspath(file_path)
@@ -41,6 +42,7 @@ class LogViewerTab(ttk.Frame):
         self.on_copy = on_copy
         self.on_focus = on_focus
         self.on_change_split = on_change_split
+        self.on_close_split = on_close_split
 
         self.encoding = "utf-8"
         self.reader = LogFileReader(self.file_path, encoding=self.encoding)
@@ -86,6 +88,14 @@ class LogViewerTab(ttk.Frame):
         )
         self._pane_title_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._pane_title_label.bind("<Button-1>", self._on_pane_click)
+        self._pane_close_btn = ttk.Button(
+            self._pane_header_row,
+            text="×",
+            width=3,
+            style="Tool.TButton",
+            command=self._on_close_split_click,
+        )
+        self._pane_close_btn.pack(side=tk.RIGHT, padx=(4, 0))
         self._pane_switch_btn = ttk.Button(
             self._pane_header_row,
             text="Select Logs...",
@@ -163,6 +173,10 @@ class LogViewerTab(ttk.Frame):
     def _on_change_split_click(self) -> None:
         if self.on_change_split is not None:
             self.on_change_split()
+
+    def _on_close_split_click(self) -> None:
+        if self.on_close_split is not None:
+            self.on_close_split()
 
     def set_pane_focus(self, focused: Optional[bool]) -> None:
         """Show or hide the split-pane header and focus indicator bar."""
