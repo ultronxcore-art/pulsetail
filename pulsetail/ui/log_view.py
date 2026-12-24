@@ -12,6 +12,7 @@ from ..highlighter import HighlightEngine
 from ..models import AppPreferences, FileStatus, FollowDeactivateMode
 from ..search import SearchMatcher, SearchQuery, compile_search_matcher
 from ..tailer import LogFileReader
+from .icons import get_icon
 from .search_bar import SearchBar
 from .theme import ThemePalette, ThemedMenuPopup, apply_menu_theme, resolve_highlight_colors
 from .win_clipboard import copy_file_to_clipboard
@@ -32,6 +33,9 @@ class LogViewerTab(ttk.Frame):
         on_focus: Optional[Callable[[], None]] = None,
         on_change_split: Optional[Callable[[], None]] = None,
         on_close_split: Optional[Callable[[], None]] = None,
+        on_swap_split: Optional[Callable[[], None]] = None,
+        on_toggle_sync_scroll: Optional[Callable[[], None]] = None,
+        on_scroll_sync: Optional[Callable[[float], None]] = None,
     ) -> None:
         super().__init__(parent)
         self.file_path = os.path.abspath(file_path)
@@ -43,6 +47,9 @@ class LogViewerTab(ttk.Frame):
         self.on_focus = on_focus
         self.on_change_split = on_change_split
         self.on_close_split = on_close_split
+        self.on_swap_split = on_swap_split
+        self.on_toggle_sync_scroll = on_toggle_sync_scroll
+        self.on_scroll_sync = on_scroll_sync
 
         self.encoding = "utf-8"
         self.reader = LogFileReader(self.file_path, encoding=self.encoding)
@@ -51,8 +58,11 @@ class LogViewerTab(ttk.Frame):
         self.status: FileStatus = FileStatus.UNKNOWN
         self.file_size: int = 0
         self.line_count: int = 0
+        self.error_count: int = 0
+        self.warn_count: int = 0
         self.last_error: str = ""
         self._programmatic_scroll = False
+        self._sync_scroll_enabled = False
 
         self._raw_lines: List[str] = []
         self._base_line_number: int = 1
@@ -102,7 +112,23 @@ class LogViewerTab(ttk.Frame):
             style="Tool.TButton",
             command=self._on_change_split_click,
         )
-        self._pane_switch_btn.pack(side=tk.RIGHT)
+        self._pane_switch_btn.pack(side=tk.RIGHT, padx=(4, 0))
+        self._pane_swap_btn = ttk.Button(
+            self._pane_header_row,
+            text="Swap",
+            style="Tool.TButton",
+            compound=tk.LEFT,
+            command=self._on_swap_split_click,
+        )
+        self._pane_swap_btn.pack(side=tk.RIGHT, padx=(4, 0))
+        self._pane_sync_btn = ttk.Button(
+            self._pane_header_row,
+            text="Sync",
+            style="Pill.TButton",
+            compound=tk.LEFT,
+            command=self._on_toggle_sync_click,
+        )
+        self._pane_sync_btn.pack(side=tk.RIGHT)
         self._pane_header.grid_remove()
         self._pane_focused: Optional[bool] = None
 
@@ -178,6 +204,39 @@ class LogViewerTab(ttk.Frame):
         if self.on_close_split is not None:
             self.on_close_split()
 
+    def _on_swap_split_click(self) -> None:
+        if self.on_swap_split is not None:
+            self.on_swap_split()
+
+    def _on_toggle_sync_click(self) -> None:
+        if self.on_toggle_sync_scroll is not None:
+            self.on_toggle_sync_scroll()
+
+    def set_sync_scroll_state(self, enabled: bool) -> None:
+        """Update the visual state of the Sync scroll button in split header."""
+        self._sync_scroll_enabled = enabled
+        self._pane_sync_btn.configure(style="PillActive.TButton" if enabled else "Pill.TButton")
+        fg = (
+            self.palette.selection_fg
+            if enabled and self.palette.name != "light"
+            else (self.palette.accent if enabled else self.palette.fg_muted)
+        )
+        sync_img = get_icon(self, "sync", fg)
+        if sync_img is not None:
+            self._pane_sync_btn.configure(image=sync_img)
+        swap_img = get_icon(self, "swap", self.palette.fg_primary)
+        if swap_img is not None:
+            self._pane_swap_btn.configure(image=swap_img)
+
+    def sync_scroll_to(self, fraction: float) -> None:
+        """Programmatically scroll this pane to match a sibling split pane."""
+        self._programmatic_scroll = True
+        try:
+            self.text.yview_moveto(fraction)
+            self.gutter.yview_moveto(fraction)
+        finally:
+            self._programmatic_scroll = False
+
     def set_pane_focus(self, focused: Optional[bool]) -> None:
         """Show or hide the split-pane header and focus indicator bar."""
         self._pane_focused = focused
@@ -196,6 +255,7 @@ class LogViewerTab(ttk.Frame):
             bg=bg,
             fg=fg,
         )
+        self.set_sync_scroll_state(self._sync_scroll_enabled)
         self._pane_header.grid()
 
     def _on_key_press(self, event: tk.Event) -> Optional[str]:
@@ -241,6 +301,11 @@ class LogViewerTab(ttk.Frame):
     def _on_text_yview(self, first: str, last: str) -> None:
         self.v_scroll.set(first, last)
         self.gutter.yview_moveto(first)
+        if not self._programmatic_scroll and self.on_scroll_sync is not None:
+            try:
+                self.on_scroll_sync(float(first))
+            except ValueError:
+                pass
 
     def _on_user_scroll(self, _event: tk.Event) -> None:
         if self.prefs.follow_tail_deactivate == FollowDeactivateMode.ON_SCROLL_OR_SELECT:
@@ -426,6 +491,8 @@ class LogViewerTab(ttk.Frame):
             self._raw_lines.clear()
             self._base_line_number = 1
             self._trailing_incomplete = False
+            self.error_count = 0
+            self.warn_count = 0
         if not chunk:
             return
         ends_with_nl = chunk.endswith("\n")
@@ -433,17 +500,32 @@ class LogViewerTab(ttk.Frame):
         body = parts[:-1] if ends_with_nl else parts
         if self._trailing_incomplete and self._raw_lines:
             if body:
+                self._recount_line_delta(self._raw_lines[-1], -1)
                 self._raw_lines[-1] += body[0]
-                self._raw_lines.extend(body[1:])
+                self._recount_line_delta(self._raw_lines[-1], 1)
+                for line in body[1:]:
+                    self._raw_lines.append(line)
+                    self._recount_line_delta(line, 1)
         else:
-            self._raw_lines.extend(body)
+            for line in body:
+                self._raw_lines.append(line)
+                self._recount_line_delta(line, 1)
         self._trailing_incomplete = not ends_with_nl
+
+    def _recount_line_delta(self, line: str, delta: int) -> None:
+        upper = line.upper()
+        if "ERROR" in upper or "FATAL" in upper or "EXCEPTION" in upper or "CRITICAL" in upper:
+            self.error_count = max(0, self.error_count + delta)
+        elif "WARN" in upper:
+            self.warn_count = max(0, self.warn_count + delta)
 
     def _trim_raw_lines_only(self) -> int:
         limit = self.prefs.max_lines
         if limit <= 0 or len(self._raw_lines) <= limit:
             return 0
         dropped = len(self._raw_lines) - limit
+        for line in self._raw_lines[:dropped]:
+            self._recount_line_delta(line, -1)
         del self._raw_lines[:dropped]
         self._base_line_number += dropped
         return dropped
@@ -624,6 +706,8 @@ class LogViewerTab(ttk.Frame):
         self._raw_lines.clear()
         self._base_line_number = 1
         self._trailing_incomplete = False
+        self.error_count = 0
+        self.warn_count = 0
         self._clear_search_tags()
         self._update_search_status()
         if self.on_state_change:
@@ -718,6 +802,17 @@ class LogViewerTab(ttk.Frame):
             command=self.copy_file,
             state=tk.NORMAL if file_exists else tk.DISABLED,
         )
+        menu.add_separator()
+        menu.add_command(
+            label="Search Selected Text",
+            command=lambda: self.search_selection(filter_mode=False),
+            state=tk.NORMAL if has_selection else tk.DISABLED,
+        )
+        menu.add_command(
+            label="Filter by Selection",
+            command=lambda: self.search_selection(filter_mode=True),
+            state=tk.NORMAL if has_selection else tk.DISABLED,
+        )
         if self.palette.name == "light":
             apply_menu_theme(menu, self.palette)
             try:
@@ -735,6 +830,19 @@ class LogViewerTab(ttk.Frame):
     def _on_ctrl_c(self, _event: tk.Event) -> str:
         self.copy_selection()
         return "break"
+
+    def search_selection(self, filter_mode: bool = False) -> None:
+        """Open the search/filter bar pre-filled with the currently selected text."""
+        try:
+            selected = self.text.get(tk.SEL_FIRST, tk.SEL_LAST).strip()
+        except tk.TclError:
+            return
+        if not selected:
+            return
+        first_line = selected.splitlines()[0]
+        self.open_search_bar(filter_mode=filter_mode)
+        self.search_bar.query_var.set(first_line)
+        self.search_bar._emit_now()
 
     def open_search_bar(self, filter_mode: Optional[bool] = None) -> None:
         """Show the inline search/filter bar and focus its entry."""

@@ -617,14 +617,18 @@ def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
 
     style.configure("TFrame", background=palette.bg_root)
     style.configure("Surface.TFrame", background=palette.bg_surface)
+    style.configure("StatusBar.TFrame", background=palette.bg_surface)
     style.configure("TLabel", background=palette.bg_root, foreground=palette.fg_primary)
     style.configure("Surface.TLabel", background=palette.bg_surface, foreground=palette.fg_primary)
     style.configure("Muted.TLabel", background=palette.bg_surface, foreground=palette.fg_muted)
+    style.configure("StatusBar.TLabel", background=palette.bg_surface, foreground=palette.fg_muted)
 
     if palette.name == "light":
         style.configure("TButton", padding=(6, 2))
         style.configure("Tool.TButton", padding=(6, 2), relief="flat")
         style.configure("Accent.TButton", foreground=palette.fg_primary, padding=(6, 2))
+        style.configure("Pill.TButton", padding=(6, 1), relief="flat")
+        style.configure("PillActive.TButton", padding=(6, 1), relief="solid")
         style.configure("TCheckbutton", background=palette.bg_root, foreground=palette.fg_primary)
         style.configure("Surface.TCheckbutton", background=palette.bg_surface, foreground=palette.fg_primary)
         style.configure("TRadiobutton", background=palette.bg_root, foreground=palette.fg_primary)
@@ -632,6 +636,8 @@ def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
         style.configure("TLabelframe.Label", background=palette.bg_root, foreground=palette.accent)
         style.configure("TEntry", fieldbackground=palette.bg_editor, foreground=palette.fg_primary)
         style.configure("TCombobox", fieldbackground=palette.bg_editor, foreground=palette.fg_primary)
+        style.configure("TNotebook", background=palette.bg_root)
+        style.configure("TNotebook.Tab", padding=(10, 4))
         _refresh_combobox_popdowns(root, palette)
         return
 
@@ -797,6 +803,65 @@ def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
         lightcolor=palette.accent,
         darkcolor=palette.accent,
         thickness=10,
+    )
+
+    style.configure(
+        "Pill.TButton",
+        background=palette.bg_surface,
+        foreground=palette.fg_muted,
+        bordercolor=palette.border,
+        lightcolor=palette.bg_surface,
+        darkcolor=palette.bg_surface,
+        focuscolor=palette.accent,
+        relief="solid",
+        padding=(6, 1),
+    )
+    style.map(
+        "Pill.TButton",
+        background=[("active", palette.bg_elevated), ("pressed", palette.selection_bg)],
+        foreground=[("active", palette.fg_primary)],
+        bordercolor=[("active", palette.accent)],
+    )
+
+    style.configure(
+        "PillActive.TButton",
+        background=palette.selection_bg,
+        foreground=palette.selection_fg,
+        bordercolor=palette.accent,
+        lightcolor=palette.accent,
+        darkcolor=palette.accent,
+        focuscolor=palette.accent,
+        relief="solid",
+        padding=(6, 1),
+    )
+    style.map(
+        "PillActive.TButton",
+        background=[("active", palette.accent_hover), ("pressed", palette.accent)],
+        foreground=[("active", palette.accent_fg), ("pressed", palette.accent_fg)],
+    )
+
+    style.configure(
+        "TNotebook",
+        background=palette.bg_root,
+        bordercolor=palette.border,
+        lightcolor=palette.bg_root,
+        darkcolor=palette.bg_root,
+        tabmargins=(2, 2, 2, 0),
+    )
+    style.configure(
+        "TNotebook.Tab",
+        background=palette.bg_surface,
+        foreground=palette.fg_muted,
+        bordercolor=palette.border,
+        lightcolor=palette.bg_surface,
+        darkcolor=palette.bg_surface,
+        padding=(12, 5),
+    )
+    style.map(
+        "TNotebook.Tab",
+        background=[("selected", palette.bg_elevated), ("active", palette.bg_elevated)],
+        foreground=[("selected", palette.fg_primary), ("active", palette.fg_primary)],
+        expand=[("selected", (1, 1, 1, 0))],
     )
 
     _refresh_combobox_popdowns(root, palette)
