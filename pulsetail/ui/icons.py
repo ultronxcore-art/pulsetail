@@ -375,6 +375,118 @@ def get_rounded_rect_image(
     return img
 
 
+def get_rounded_pill_padded_image(
+    widget: tk.Misc,
+    width: int,
+    height: int,
+    radius: int,
+    fill_hex: str,
+    border_hex: str,
+    pad_x: int = 3,
+    pad_y: int = 0,
+) -> tk.PhotoImage:
+    """Return a rounded-rect RGBA PNG with transparent outer margin (for spaced ttk tabs)."""
+    root = widget.winfo_toplevel()
+    w = max(12, width)
+    h = max(12, height)
+    px_m = max(0, pad_x)
+    py_m = max(0, pad_y)
+    r = max(2, min(radius, min(w - px_m * 2, h - py_m * 2) // 2))
+    key = (root, "pad", w, h, r, px_m, py_m, fill_hex.lower(), border_hex.lower())
+    cached = _PILL_BG_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    fr, fg, fb = _parse_hex(fill_hex)
+    br, bg, bb = _parse_hex(border_hex)
+    x1, y1 = px_m + 0.5, py_m + 0.5
+    x2, y2 = w - px_m - 0.5, h - py_m - 0.5
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        py = y + 0.5
+        for x in range(w):
+            d = _dist_rounded_rect(x + 0.5, py, x1, y1, x2, y2, float(r))
+            outer_cov = max(0.0, min(1.0, 0.55 - d))
+            if outer_cov <= 0.0:
+                raw.extend((0, 0, 0, 0))
+                continue
+            border_t = max(0.0, min(1.0, d + 1.15))
+            pr = int(round(fr * (1.0 - border_t) + br * border_t))
+            pg = int(round(fg * (1.0 - border_t) + bg * border_t))
+            pb = int(round(fb * (1.0 - border_t) + bb * border_t))
+            pa = int(round(outer_cov * 255.0))
+            raw.extend((pr, pg, pb, pa))
+    img = tk.PhotoImage(master=root, data=_encode_rgba_png(w, h, bytes(raw)), format="png")
+    _PILL_BG_CACHE[key] = img
+    return img
+
+
+def get_checkbox_image(
+    widget: tk.Misc,
+    size: int,
+    fill_hex: str,
+    border_hex: str,
+    check_hex: Optional[str] = None,
+    radius: int = 4,
+    pad_right: int = 0,
+) -> tk.PhotoImage:
+    """Return a cached anti-aliased rounded checkbox PNG (with optional checkmark)."""
+    root = widget.winfo_toplevel()
+    s = max(12, size)
+    pr_pad = max(0, pad_right)
+    w = s + pr_pad
+    r = max(2, min(radius, s // 2))
+    ck_key = check_hex.lower() if check_hex else ""
+    key = (root, "cb", s, pr_pad, r, fill_hex.lower(), border_hex.lower(), ck_key)
+    cached = _PILL_BG_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    fr, fg, fb = _parse_hex(fill_hex)
+    br, bg, bb = _parse_hex(border_hex)
+    cr, cg, cb = _parse_hex(check_hex) if check_hex else (0, 0, 0)
+    x1, y1, x2, y2 = 0.5, 0.5, s - 0.5, s - 0.5
+    # Crisp Lucide-style checkmark coordinates normalized to checkbox size
+    p1x, p1y = s * 0.25, s * 0.52
+    p2x, p2y = s * 0.43, s * 0.70
+    p3x, p3y = s * 0.76, s * 0.32
+    half_stroke = max(0.85, s * 0.068)
+
+    raw = bytearray()
+    for y in range(s):
+        raw.append(0)
+        py = y + 0.5
+        for x in range(w):
+            if x >= s:
+                raw.extend((0, 0, 0, 0))
+                continue
+            px = x + 0.5
+            d = _dist_rounded_rect(px, py, x1, y1, x2, y2, float(r))
+            outer_cov = max(0.0, min(1.0, 0.55 - d))
+            if outer_cov <= 0.0:
+                raw.extend((0, 0, 0, 0))
+                continue
+            border_t = max(0.0, min(1.0, d + 1.15))
+            pr = fr * (1.0 - border_t) + br * border_t
+            pg = fg * (1.0 - border_t) + bg * border_t
+            pb = fb * (1.0 - border_t) + bb * border_t
+            if check_hex:
+                dc = min(
+                    _dist_seg(px, py, p1x, p1y, p2x, p2y),
+                    _dist_seg(px, py, p2x, p2y, p3x, p3y),
+                )
+                ck_cov = max(0.0, min(1.0, half_stroke + 0.5 - dc))
+                if ck_cov > 0.0:
+                    pr = pr * (1.0 - ck_cov) + cr * ck_cov
+                    pg = pg * (1.0 - ck_cov) + cg * ck_cov
+                    pb = pb * (1.0 - ck_cov) + cb * ck_cov
+            raw.extend((int(round(pr)), int(round(pg)), int(round(pb)), int(round(outer_cov * 255.0))))
+    img = tk.PhotoImage(master=root, data=_encode_rgba_png(w, s, bytes(raw)), format="png")
+    _PILL_BG_CACHE[key] = img
+    return img
+
+
 def clear_icon_cache(root: Optional[tk.Misc] = None) -> None:
     """Drop cached PhotoImage icons and rounded backgrounds for a destroyed root."""
     if root is None:

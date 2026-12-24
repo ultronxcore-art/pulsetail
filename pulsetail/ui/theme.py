@@ -9,7 +9,11 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable, Dict, List, Optional, Tuple
 
-from .icons import get_rounded_rect_image
+from .icons import (
+    get_checkbox_image,
+    get_rounded_pill_padded_image,
+    get_rounded_rect_image,
+)
 
 
 _DEFAULT_ERROR_COLORS = ("#800000", "#FFD2D2")
@@ -472,6 +476,50 @@ def _hex_to_colorref(hex_color: str) -> int:
     return (b << 16) | (g << 8) | r
 
 
+def apply_popup_rounding(
+    win: tk.Misc,
+    palette: ThemePalette,
+    radius: int = 8,
+) -> bool:
+    """Apply rounded corners (and border on Windows 11 DWM) to a popup/menu window.
+
+    Returns True when DWM handled both rounding and border natively.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        win.update_idletasks()
+        hwnd = int(win.winfo_id())
+        parent = ctypes.windll.user32.GetParent(hwnd)
+        target_hwnd = parent or hwnd
+        target = ctypes.c_void_p(target_hwnd)
+        dwmapi = ctypes.windll.dwmapi
+
+        # Windows 11: DWMWA_WINDOW_CORNER_PREFERENCE (33) = DWMWCP_ROUND (2)
+        corner = ctypes.c_int(2)
+        hr_corner = dwmapi.DwmSetWindowAttribute(
+            target, 33, ctypes.byref(corner), ctypes.sizeof(corner)
+        )
+        if hr_corner == 0:
+            border_color = ctypes.c_uint(_hex_to_colorref(palette.border))
+            hr_border = dwmapi.DwmSetWindowAttribute(
+                target, 34, ctypes.byref(border_color), ctypes.sizeof(border_color)
+            )
+            if hr_border == 0:
+                return True
+            return False
+
+        # Fallback for Windows 10: clip window to a rounded rectangle region
+        w = max(1, win.winfo_width())
+        h = max(1, win.winfo_height())
+        rgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, w + 1, h + 1, radius * 2, radius * 2)
+        if rgn:
+            ctypes.windll.user32.SetWindowRgn(target_hwnd, rgn, True)
+    except Exception:
+        pass
+    return False
+
+
 def apply_window_chrome(win: tk.Misc, palette: ThemePalette) -> None:
     """Apply Windows DWM dark mode and caption colors to a top-level window."""
     if sys.platform != "win32":
@@ -548,11 +596,89 @@ def apply_menu_theme(menu: tk.Menu, palette: ThemePalette) -> None:
 
 
 def _configure_toggle_style(
+    root: tk.Tk,
     style: ttk.Style,
     style_name: str,
     bg_color: str,
     palette: ThemePalette,
 ) -> None:
+    if "Checkbutton" in style_name:
+        off_img = get_checkbox_image(
+            root, 15, palette.bg_editor, palette.border, None, radius=4, pad_right=6
+        )
+        off_hover_img = get_checkbox_image(
+            root, 15, palette.bg_editor, palette.accent, None, radius=4, pad_right=6
+        )
+        on_img = get_checkbox_image(
+            root, 15, palette.accent, palette.accent, palette.accent_fg, radius=4, pad_right=6
+        )
+        on_hover_img = get_checkbox_image(
+            root, 15, palette.accent_hover, palette.accent_hover, palette.accent_fg, radius=4, pad_right=6
+        )
+        dis_off_img = get_checkbox_image(
+            root, 15, palette.bg_surface, palette.border, None, radius=4, pad_right=6
+        )
+        dis_on_img = get_checkbox_image(
+            root, 15, palette.bg_surface, palette.border, palette.fg_muted, radius=4, pad_right=6
+        )
+
+        if not hasattr(root, "_rounded_style_imgs"):
+            root._rounded_style_imgs = {}  # type: ignore[attr-defined]
+        root._rounded_style_imgs[style_name] = (  # type: ignore[attr-defined]
+            off_img,
+            off_hover_img,
+            on_img,
+            on_hover_img,
+            dis_off_img,
+            dis_on_img,
+        )
+
+        safe_suffix = (
+            palette.bg_editor.lstrip("#")
+            + palette.border.lstrip("#")
+            + palette.accent.lstrip("#")
+            + palette.accent_fg.lstrip("#")
+        )
+        uid_elem = f"{style_name}.cb.{safe_suffix}"
+        if uid_elem not in style.element_names():
+            try:
+                style.element_create(
+                    uid_elem,
+                    "image",
+                    off_img,
+                    ("selected", "disabled", dis_on_img),
+                    ("disabled", dis_off_img),
+                    ("selected", "active", on_hover_img),
+                    ("selected", on_img),
+                    ("active", off_hover_img),
+                    sticky="",
+                )
+            except tk.TclError:
+                uid_elem = ""
+        if uid_elem:
+            style.layout(
+                style_name,
+                [
+                    (
+                        "Checkbutton.padding",
+                        {
+                            "sticky": "nswe",
+                            "children": [
+                                (uid_elem, {"side": "left", "sticky": ""}),
+                                (
+                                    "Checkbutton.focus",
+                                    {
+                                        "side": "left",
+                                        "sticky": "w",
+                                        "children": [("Checkbutton.label", {"sticky": "nswe"})],
+                                    },
+                                ),
+                            ],
+                        },
+                    )
+                ],
+            )
+
     style.configure(
         style_name,
         background=bg_color,
@@ -576,11 +702,22 @@ def _configure_toggle_style(
     )
 
 
-def _refresh_combobox_popdowns(widget: tk.Misc, palette: ThemePalette) -> None:
+def refresh_combobox_popdowns(widget: tk.Misc, palette: ThemePalette) -> None:
+    """Style and round all ttk.Combobox dropdown popdowns under ``widget``."""
     for child in widget.winfo_children():
         if isinstance(child, ttk.Combobox):
             try:
                 popdown = widget.tk.call("ttk::combobox::PopdownWindow", child)
+                widget.tk.call(
+                    f"{popdown}.f",
+                    "configure",
+                    "-relief",
+                    "flat",
+                    "-borderwidth",
+                    0,
+                    "-background",
+                    palette.bg_elevated,
+                )
                 widget.tk.call(
                     f"{popdown}.f.l",
                     "configure",
@@ -592,10 +729,207 @@ def _refresh_combobox_popdowns(widget: tk.Misc, palette: ThemePalette) -> None:
                     palette.selection_bg,
                     "-selectforeground",
                     palette.selection_fg,
+                    "-borderwidth",
+                    0,
+                    "-highlightthickness",
+                    0,
                 )
+                try:
+                    pop_win = widget.nametowidget(str(popdown))
+                    pop_win.configure(bg=palette.bg_elevated)
+
+                    def _round_pop(_e=None, pw=pop_win, pal=palette) -> None:
+                        try:
+                            pw.after_idle(
+                                lambda: apply_popup_rounding(pw, pal, radius=6)
+                            )
+                        except tk.TclError:
+                            pass
+
+                    # Re-apply rounding every time the popdown maps (Windows needs live size/HWND).
+                    pop_win.bind("<Map>", _round_pop)
+                    _round_pop()
+                except (tk.TclError, KeyError):
+                    pass
             except tk.TclError:
                 pass
-        _refresh_combobox_popdowns(child, palette)
+        refresh_combobox_popdowns(child, palette)
+
+
+_refresh_combobox_popdowns = refresh_combobox_popdowns
+
+
+def _configure_notebook_style(
+    root: tk.Tk, style: ttk.Style, palette: ThemePalette
+) -> None:
+    """Style ttk.Notebook and its tabs as compact spaced rounded pills."""
+    style.configure(
+        "TNotebook",
+        background=palette.bg_root,
+        bordercolor=palette.border,
+        lightcolor=palette.bg_root,
+        darkcolor=palette.bg_root,
+        borderwidth=1,
+        tabmargins=(0, 0, 0, 4),
+    )
+
+    tab_fill = palette.bg_surface
+    tab_active_fill = palette.bg_elevated
+    tab_sel_fill = palette.accent
+    tab_border = palette.border
+    tab_active_border = palette.accent
+    tab_sel_border = palette.accent
+    radius = 5
+    gap_x = 2
+    gap_y = 0
+
+    normal_img = get_rounded_pill_padded_image(
+        root, 20, 20, radius, tab_fill, tab_border, pad_x=gap_x, pad_y=gap_y
+    )
+    active_img = get_rounded_pill_padded_image(
+        root, 20, 20, radius, tab_active_fill, tab_active_border, pad_x=gap_x, pad_y=gap_y
+    )
+    selected_img = get_rounded_pill_padded_image(
+        root, 20, 20, radius, tab_sel_fill, tab_sel_border, pad_x=gap_x, pad_y=gap_y
+    )
+
+    if not hasattr(root, "_rounded_style_imgs"):
+        root._rounded_style_imgs = {}  # type: ignore[attr-defined]
+    root._rounded_style_imgs["TNotebook.Tab"] = (  # type: ignore[attr-defined]
+        normal_img,
+        active_img,
+        selected_img,
+    )
+
+    safe_suffix = (
+        tab_fill.lstrip("#")
+        + tab_sel_fill.lstrip("#")
+        + tab_border.lstrip("#")
+        + tab_sel_border.lstrip("#")
+    )
+    uid_elem = f"TNotebook.Tab.pill.{safe_suffix}"
+    if uid_elem not in style.element_names():
+        try:
+            style.element_create(
+                uid_elem,
+                "image",
+                normal_img,
+                ("selected", selected_img),
+                ("active", active_img),
+                border=(radius + gap_x, radius),
+                sticky="nsew",
+            )
+        except tk.TclError:
+            uid_elem = ""
+
+    if uid_elem:
+        style.layout(
+            "TNotebook.Tab",
+            [
+                (
+                    uid_elem,
+                    {
+                        "sticky": "nsew",
+                        "children": [
+                            (
+                                "Notebook.padding",
+                                {
+                                    "sticky": "nsew",
+                                    "children": [("Notebook.label", {"sticky": "nsew"})],
+                                },
+                            )
+                        ],
+                    },
+                )
+            ],
+        )
+
+    style.configure(
+        "TNotebook.Tab",
+        background=tab_fill,
+        foreground=palette.fg_muted,
+        bordercolor=tab_border,
+        lightcolor=tab_fill,
+        darkcolor=tab_fill,
+        focuscolor=tab_sel_fill,
+        font=("Segoe UI", 9),
+        padding=(8, 2),
+    )
+    style.map(
+        "TNotebook.Tab",
+        background=[("selected", tab_sel_fill), ("active", tab_active_fill)],
+        foreground=[("selected", palette.accent_fg), ("active", palette.fg_primary)],
+        bordercolor=[("selected", tab_sel_border), ("active", tab_active_border)],
+        expand=[("selected", (0, 0, 0, 0))],
+    )
+
+
+def _configure_rounded_combobox_style(
+    root: tk.Tk, style: ttk.Style, palette: ThemePalette
+) -> None:
+    """Apply a compact anti-aliased rounded 9-slice border to ttk.Combobox widgets."""
+    radius = 5
+    normal_img = get_rounded_rect_image(root, 22, 22, radius, palette.bg_editor, palette.border)
+    focus_img = get_rounded_rect_image(root, 22, 22, radius, palette.bg_editor, palette.accent)
+    dis_img = get_rounded_rect_image(root, 22, 22, radius, palette.bg_surface, palette.border)
+
+    if not hasattr(root, "_rounded_style_imgs"):
+        root._rounded_style_imgs = {}  # type: ignore[attr-defined]
+    root._rounded_style_imgs["TCombobox"] = (normal_img, focus_img, dis_img)  # type: ignore[attr-defined]
+
+    safe_suffix = (
+        palette.bg_editor.lstrip("#")
+        + palette.border.lstrip("#")
+        + palette.accent.lstrip("#")
+        + palette.bg_surface.lstrip("#")
+    )
+    uid_elem = f"TCombobox.rborder.{safe_suffix}"
+    if uid_elem not in style.element_names():
+        try:
+            style.element_create(
+                uid_elem,
+                "image",
+                normal_img,
+                ("disabled", dis_img),
+                ("focus", focus_img),
+                ("active", focus_img),
+                border=radius + 1,
+                sticky="nsew",
+            )
+        except tk.TclError:
+            uid_elem = ""
+
+    if uid_elem:
+        style.layout(
+            "TCombobox",
+            [
+                (
+                    uid_elem,
+                    {
+                        "sticky": "nswe",
+                        "children": [
+                            (
+                                "Combobox.padding",
+                                {
+                                    "expand": "1",
+                                    "sticky": "nswe",
+                                    "children": [
+                                        (
+                                            "Combobox.downarrow",
+                                            {"side": "right", "sticky": "ns"},
+                                        ),
+                                        (
+                                            "Combobox.textarea",
+                                            {"sticky": "nswe"},
+                                        ),
+                                    ],
+                                },
+                            ),
+                        ],
+                    },
+                )
+            ],
+        )
 
 
 def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
@@ -688,9 +1022,9 @@ def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
         padding=(7, 2),
     )
 
-    _configure_toggle_style(style, "TCheckbutton", palette.bg_root, palette)
-    _configure_toggle_style(style, "Surface.TCheckbutton", palette.bg_surface, palette)
-    _configure_toggle_style(style, "TRadiobutton", palette.bg_root, palette)
+    _configure_toggle_style(root, style, "TCheckbutton", palette.bg_root, palette)
+    _configure_toggle_style(root, style, "Surface.TCheckbutton", palette.bg_surface, palette)
+    _configure_toggle_style(root, style, "TRadiobutton", palette.bg_root, palette)
 
     style.configure(
         "TLabelframe",
@@ -726,18 +1060,22 @@ def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
         foreground=[("disabled", palette.fg_muted)],
     )
 
+    _configure_rounded_combobox_style(root, style, palette)
     style.configure(
         "TCombobox",
         fieldbackground=palette.bg_editor,
         foreground=palette.fg_primary,
-        background=palette.bg_elevated,
-        arrowcolor=palette.fg_primary,
-        bordercolor=palette.border,
+        background=palette.bg_editor,
+        arrowcolor=palette.fg_muted,
+        bordercolor=palette.bg_editor,
         lightcolor=palette.bg_editor,
         darkcolor=palette.bg_editor,
+        borderwidth=0,
+        relief="flat",
         insertcolor=palette.fg_primary,
         selectbackground=palette.selection_bg,
         selectforeground=palette.selection_fg,
+        padding=(6, 1, 2, 1),
     )
     style.map(
         "TCombobox",
@@ -745,9 +1083,9 @@ def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
         foreground=[("readonly", palette.fg_primary), ("disabled", palette.fg_muted)],
         selectbackground=[("readonly", "focus", palette.selection_bg), ("readonly", palette.bg_editor)],
         selectforeground=[("readonly", "focus", palette.selection_fg), ("readonly", palette.fg_primary)],
-        background=[("active", palette.accent_hover), ("pressed", palette.accent)],
-        arrowcolor=[("disabled", palette.fg_muted), ("!disabled", palette.fg_primary)],
-        bordercolor=[("focus", palette.accent), ("active", palette.accent)],
+        background=[("active", palette.bg_editor), ("pressed", palette.bg_editor)],
+        bordercolor=[("active", palette.bg_editor), ("pressed", palette.bg_editor), ("focus", palette.bg_editor)],
+        arrowcolor=[("disabled", palette.fg_muted), ("active", palette.accent), ("!disabled", palette.fg_primary)],
     )
 
     style.configure(
@@ -799,6 +1137,7 @@ def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
         thickness=10,
     )
 
+    _configure_notebook_style(root, style, palette)
     _refresh_combobox_popdowns(root, palette)
 
 
@@ -1083,6 +1422,8 @@ class ThemedMenuPopup:
         py = max(0, min(y, sh - ph))
         win.geometry(f"{pw}x{ph}+{px}+{py}")
         win.deiconify()
+        if apply_popup_rounding(win, self.palette, radius=8):
+            inner.pack_configure(padx=0, pady=0)
 
         if not is_sub:
             def on_global_click(event: tk.Event) -> None:
@@ -1211,6 +1552,8 @@ class Tooltip:
         px = max(left_edge, min(wx, right_edge - tw))
         py = max(4, min(wy, sh - th - 4))
         win.geometry(f"+{px}+{py}")
+        if apply_popup_rounding(win, p, radius=6):
+            frame.configure(highlightthickness=0)
         self._win = win
 
 

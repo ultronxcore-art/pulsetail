@@ -31,6 +31,7 @@ from .theme import (
     apply_window_chrome,
     get_available_themes,
     get_palette,
+    refresh_combobox_popdowns,
     resolve_highlight_colors,
 )
 
@@ -114,6 +115,7 @@ def _finalize_dialog(
     win.minsize(width, height)
     _center_on_parent(win, parent, width, height)
     apply_window_chrome(win, palette)
+    refresh_combobox_popdowns(win, palette)
     win.deiconify()
     if grab:
         win.grab_set()

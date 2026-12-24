@@ -39,6 +39,7 @@ from .theme import (
     ThemePalette,
     ThemedMenuPopup,
     apply_menu_theme,
+    apply_popup_rounding,
     apply_ttk_theme,
     attach_tooltip,
     get_available_themes,
@@ -1882,6 +1883,8 @@ class MainWindow:
         px = max(left_edge, min(wx, right_edge - tw))
         py = max(4, min(wy, sh - th - 4))
         win.geometry(f"+{px}+{py}")
+        if apply_popup_rounding(win, self.palette, radius=6):
+            frame.configure(highlightthickness=0)
         self._tab_tooltip_win = win
 
     def _close_tab_by_pill(self, pill: tk.Frame) -> None:
@@ -1969,6 +1972,8 @@ class MainWindow:
         px = max(left_edge, min(wx, right_edge - tw))
         py = max(4, min(wy, sh - th - 4))
         win.geometry(f"+{px}+{py}")
+        if apply_popup_rounding(win, self.palette, radius=6):
+            frame.configure(highlightthickness=0)
         self._tab_tooltip_win = win
 
     def _on_tab_enter(self, pill: tk.Frame) -> None:
@@ -2210,7 +2215,11 @@ class MainWindow:
                 font=("Segoe UI", 9, "bold"),
             ).pack(side=tk.LEFT)
             self._drag_ghost_win = win
-        self._drag_ghost_win.geometry(f"+{x_root + 8}+{y_root - 14}")
+            self._drag_ghost_win.geometry(f"+{x_root + 8}+{y_root - 14}")
+            if apply_popup_rounding(win, self.palette, radius=6):
+                frame.configure(highlightthickness=0)
+        else:
+            self._drag_ghost_win.geometry(f"+{x_root + 8}+{y_root - 14}")
 
     def _hide_drag_ghost(self) -> None:
         if self._drag_ghost_win is not None:
