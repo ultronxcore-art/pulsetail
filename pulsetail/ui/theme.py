@@ -10,6 +10,9 @@ from tkinter import ttk
 from typing import Callable, Dict, List, Optional, Tuple
 
 
+from .icons import get_rounded_rect_image
+
+
 _DEFAULT_ERROR_COLORS = ("#800000", "#FFD2D2")
 _DEFAULT_INFO_COLORS = ("#055160", "#CFF4FC")
 _DEFAULT_WARN_COLORS = ("#F8FAFC", "#7F1D1D")
@@ -59,39 +62,39 @@ LIGHT_THEME = ThemePalette(
     name="light",
     label="Light",
     is_dark=False,
-    bg_root="#F0F0F0",
-    bg_surface="#F0F0F0",
-    bg_elevated="#FFFFFF",
+    bg_root="#F3F4F6",
+    bg_surface="#FFFFFF",
+    bg_elevated="#EEF2F6",
     bg_editor="#FFFFFF",
-    bg_gutter="#F5F5F5",
-    fg_primary="#111111",
-    fg_muted="#555555",
-    fg_gutter="#808080",
+    bg_gutter="#F8FAFC",
+    fg_primary="#111827",
+    fg_muted="#64748B",
+    fg_gutter="#8C96A6",
     accent="#0066CC",
     accent_hover="#0052A3",
     accent_fg="#FFFFFF",
-    border="#C8C8C8",
-    status_unchanged="#2E7D32",
-    status_changed="#ED6C02",
-    status_error="#D32F2F",
+    border="#D4D8DF",
+    status_unchanged="#15803D",
+    status_changed="#D97706",
+    status_error="#DC2626",
     selection_bg="#CCE8FF",
-    selection_fg="#111111",
-    bg_empty="#A0A0A0",
+    selection_fg="#111827",
+    bg_empty="#F3F4F6",
     bg_info_bar="#FFF9C4",
     hl_error_fg="#800000",
     hl_error_bg="#FFD2D2",
     hl_info_fg="#055160",
     hl_info_bg="#CFF4FC",
-    hl_warn_fg="#7C4A03",
+    hl_warn_fg="#92400E",
     hl_warn_bg="#FEF3C7",
     status_error_bg="#FEE2E2",
     status_error_fg="#991B1B",
     banner_bg="#EFF6FF",
     banner_fg="#1E3A8A",
-    search_match_bg="#FEF08A",
-    search_match_fg="#111111",
+    search_match_bg="#FDE047",
+    search_match_fg="#111827",
     search_current_bg="#F59E0B",
-    search_current_fg="#111111",
+    search_current_fg="#111827",
 )
 
 DARK_THEME = ThemePalette(
@@ -558,7 +561,9 @@ def _configure_toggle_style(
         indicatorforeground=palette.accent_fg,
         upperbordercolor=palette.border,
         lowerbordercolor=palette.border,
-        focuscolor=palette.accent,
+        focuscolor=bg_color,
+        focusthickness=0,
+        padding=(2, 2),
     )
     style.map(
         style_name,
@@ -593,19 +598,85 @@ def _refresh_combobox_popdowns(widget: tk.Misc, palette: ThemePalette) -> None:
         _refresh_combobox_popdowns(child, palette)
 
 
+def _apply_rounded_button_layout(
+    root: tk.Tk,
+    style: ttk.Style,
+    style_name: str,
+    fill_normal: str,
+    border_normal: str,
+    fill_active: str,
+    border_active: str,
+    fg_normal: str,
+    fg_active: str,
+    fg_disabled: str,
+    padding: Tuple[int, int] = (9, 3),
+    radius: int = 7,
+) -> None:
+    """Apply an anti-aliased 9-slice rounded-rectangle border to a ttk.Button style."""
+    elem_name = f"{style_name}.rborder"
+    normal_img = get_rounded_rect_image(root, 24, 24, radius, fill_normal, border_normal)
+    active_img = get_rounded_rect_image(root, 24, 24, radius, fill_active, border_active)
+    if not hasattr(root, "_rounded_style_imgs"):
+        root._rounded_style_imgs = {}  # type: ignore[attr-defined]
+    root._rounded_style_imgs[style_name] = (normal_img, active_img)  # type: ignore[attr-defined]
+
+    # Create or recreate the image element via unique theme suffix to allow live theme switches
+    safe_suffix = fill_normal.lstrip("#") + border_normal.lstrip("#") + fill_active.lstrip("#")
+    uid_elem = f"{elem_name}.{safe_suffix}"
+    if uid_elem not in style.element_names():
+        try:
+            style.element_create(
+                uid_elem,
+                "image",
+                normal_img,
+                ("active", active_img),
+                ("pressed", active_img),
+                border=radius + 1,
+                sticky="nsew",
+            )
+        except tk.TclError:
+            return
+    style.layout(
+        style_name,
+        [
+            (
+                uid_elem,
+                {
+                    "sticky": "nsew",
+                    "children": [
+                        (
+                            "Button.padding",
+                            {
+                                "sticky": "nsew",
+                                "children": [("Button.label", {"sticky": "nsew"})],
+                            },
+                        )
+                    ],
+                },
+            )
+        ],
+    )
+    style.configure(
+        style_name,
+        background=fill_normal,
+        foreground=fg_normal,
+        padding=padding,
+        anchor="center",
+    )
+    style.map(
+        style_name,
+        background=[("active", fill_active), ("pressed", fill_active)],
+        foreground=[("active", fg_active), ("pressed", fg_active), ("disabled", fg_disabled)],
+    )
+
+
 def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
     """Configure ttk widget styles and window chrome to match the active palette."""
     style = ttk.Style(root)
-    if palette.name == "light":
-        for candidate in ("vista", "winnative", "clam"):
-            if candidate in style.theme_names():
-                style.theme_use(candidate)
-                break
-    else:
-        try:
-            style.theme_use("clam")
-        except tk.TclError:
-            pass
+    try:
+        style.theme_use("clam")
+    except tk.TclError:
+        pass
 
     root.configure(bg=palette.bg_root)
     apply_window_chrome(root, palette)
@@ -623,61 +694,29 @@ def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
     style.configure("Muted.TLabel", background=palette.bg_surface, foreground=palette.fg_muted)
     style.configure("StatusBar.TLabel", background=palette.bg_surface, foreground=palette.fg_muted)
 
-    if palette.name == "light":
-        style.configure("TButton", padding=(6, 2))
-        style.configure("Tool.TButton", padding=(6, 2), relief="flat")
-        style.configure("Accent.TButton", foreground=palette.fg_primary, padding=(6, 2))
-        style.configure("Pill.TButton", padding=(6, 1), relief="flat")
-        style.configure("PillActive.TButton", padding=(6, 1), relief="solid")
-        style.configure("TCheckbutton", background=palette.bg_root, foreground=palette.fg_primary)
-        style.configure("Surface.TCheckbutton", background=palette.bg_surface, foreground=palette.fg_primary)
-        style.configure("TRadiobutton", background=palette.bg_root, foreground=palette.fg_primary)
-        style.configure("TLabelframe", background=palette.bg_root, foreground=palette.fg_primary)
-        style.configure("TLabelframe.Label", background=palette.bg_root, foreground=palette.accent)
-        style.configure("TEntry", fieldbackground=palette.bg_editor, foreground=palette.fg_primary)
-        style.configure("TCombobox", fieldbackground=palette.bg_editor, foreground=palette.fg_primary)
-        style.configure("TNotebook", background=palette.bg_root)
-        style.configure("TNotebook.Tab", padding=(10, 4))
-        _refresh_combobox_popdowns(root, palette)
-        return
+    btn_bg = palette.bg_elevated if palette.is_dark else "#FFFFFF"
+    tool_bg = palette.bg_elevated if palette.is_dark else "#FFFFFF"
+    tool_hover = palette.selection_bg if palette.is_dark else "#EEF2F6"
+    tool_border = palette.border if palette.is_dark else "#D4D8DF"
 
+    # Clean standard flat TButton/Accent.TButton in dialogs (never inherit white rounded image!)
     style.configure(
         "TButton",
-        background=palette.bg_elevated,
+        background=btn_bg,
         foreground=palette.fg_primary,
         bordercolor=palette.border,
-        lightcolor=palette.bg_elevated,
-        darkcolor=palette.bg_elevated,
+        lightcolor=btn_bg,
+        darkcolor=btn_bg,
         focuscolor=palette.accent,
-        padding=(8, 3),
+        relief="solid",
+        padding=(10, 3),
     )
     style.map(
         "TButton",
-        background=[("active", palette.accent_hover), ("pressed", palette.accent), ("disabled", palette.bg_surface)],
-        foreground=[("active", palette.accent_fg), ("pressed", palette.accent_fg), ("disabled", palette.fg_muted)],
+        background=[("active", tool_hover), ("pressed", palette.selection_bg), ("disabled", palette.bg_surface)],
+        foreground=[("active", palette.fg_primary), ("pressed", palette.selection_fg), ("disabled", palette.fg_muted)],
         bordercolor=[("active", palette.accent), ("focus", palette.accent)],
     )
-
-    style.configure(
-        "Tool.TButton",
-        background=palette.bg_elevated,
-        foreground=palette.fg_primary,
-        bordercolor=palette.border,
-        lightcolor=palette.bg_elevated,
-        darkcolor=palette.bg_elevated,
-        focuscolor=palette.accent,
-        relief="flat",
-        padding=(8, 2),
-    )
-    style.map(
-        "Tool.TButton",
-        background=[("active", palette.accent_hover), ("pressed", palette.accent), ("disabled", palette.bg_surface)],
-        foreground=[("active", palette.accent_fg), ("pressed", palette.accent_fg), ("disabled", palette.fg_muted)],
-        bordercolor=[("active", palette.accent)],
-        lightcolor=[("active", palette.accent_hover)],
-        darkcolor=[("active", palette.accent_hover)],
-    )
-
     style.configure(
         "Accent.TButton",
         background=palette.accent,
@@ -685,13 +724,38 @@ def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
         bordercolor=palette.accent,
         lightcolor=palette.accent,
         darkcolor=palette.accent,
-        focuscolor=palette.fg_primary,
-        padding=(8, 3),
+        focuscolor=palette.accent_fg,
+        relief="solid",
+        padding=(12, 3),
     )
     style.map(
         "Accent.TButton",
-        background=[("active", palette.accent_hover), ("pressed", palette.accent)],
-        foreground=[("active", palette.accent_fg), ("pressed", palette.accent_fg)],
+        background=[("active", palette.accent_hover), ("pressed", palette.accent_hover), ("disabled", palette.bg_surface)],
+        foreground=[("active", palette.accent_fg), ("pressed", palette.accent_fg), ("disabled", palette.fg_muted)],
+        bordercolor=[("active", palette.accent_hover)],
+    )
+    style.configure(
+        "Tool.TButton",
+        background=tool_bg,
+        foreground=palette.fg_primary,
+        bordercolor=tool_border,
+        lightcolor=tool_bg,
+        darkcolor=tool_bg,
+        padding=(7, 3),
+    )
+    style.configure(
+        "Pill.TButton",
+        background=palette.bg_surface,
+        foreground=palette.fg_muted,
+        bordercolor=palette.border,
+        padding=(7, 2),
+    )
+    style.configure(
+        "PillActive.TButton",
+        background=palette.accent,
+        foreground=palette.accent_fg,
+        bordercolor=palette.accent,
+        padding=(7, 2),
     )
 
     _configure_toggle_style(style, "TCheckbutton", palette.bg_root, palette)
@@ -806,41 +870,6 @@ def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
     )
 
     style.configure(
-        "Pill.TButton",
-        background=palette.bg_surface,
-        foreground=palette.fg_muted,
-        bordercolor=palette.border,
-        lightcolor=palette.bg_surface,
-        darkcolor=palette.bg_surface,
-        focuscolor=palette.accent,
-        relief="solid",
-        padding=(6, 1),
-    )
-    style.map(
-        "Pill.TButton",
-        background=[("active", palette.bg_elevated), ("pressed", palette.selection_bg)],
-        foreground=[("active", palette.fg_primary)],
-        bordercolor=[("active", palette.accent)],
-    )
-
-    style.configure(
-        "PillActive.TButton",
-        background=palette.selection_bg,
-        foreground=palette.selection_fg,
-        bordercolor=palette.accent,
-        lightcolor=palette.accent,
-        darkcolor=palette.accent,
-        focuscolor=palette.accent,
-        relief="solid",
-        padding=(6, 1),
-    )
-    style.map(
-        "PillActive.TButton",
-        background=[("active", palette.accent_hover), ("pressed", palette.accent)],
-        foreground=[("active", palette.accent_fg), ("pressed", palette.accent_fg)],
-    )
-
-    style.configure(
         "TNotebook",
         background=palette.bg_root,
         bordercolor=palette.border,
@@ -855,7 +884,8 @@ def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
         bordercolor=palette.border,
         lightcolor=palette.bg_surface,
         darkcolor=palette.bg_surface,
-        padding=(12, 5),
+        focuscolor=palette.bg_elevated,
+        padding=(14, 6),
     )
     style.map(
         "TNotebook.Tab",
@@ -1109,3 +1139,114 @@ class ThemedMenuPopup:
                 ),
             )
         return win
+
+
+class Tooltip:
+    """Lightweight hover tooltip balloon attached to any Tk/ttk widget."""
+
+    def __init__(
+        self,
+        widget: tk.Widget,
+        text: str,
+        delay_ms: int = 380,
+        position: str = "below",
+    ) -> None:
+        self.widget = widget
+        self.text = text
+        self.delay_ms = delay_ms
+        self.position = position
+        self._job: Optional[str] = None
+        self._win: Optional[tk.Toplevel] = None
+
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+        widget.bind("<Destroy>", self._on_destroy, add="+")
+
+    def set_text(self, text: str) -> None:
+        self.text = text
+
+    def _schedule(self, _event: Optional[tk.Event] = None) -> None:
+        self._cancel()
+        if not self.text:
+            return
+        self._job = self.widget.after(self.delay_ms, self._show)
+
+    def _cancel(self) -> None:
+        if self._job is not None:
+            try:
+                self.widget.after_cancel(self._job)
+            except tk.TclError:
+                pass
+            self._job = None
+
+    def _hide(self, _event: Optional[tk.Event] = None) -> None:
+        self._cancel()
+        if self._win is not None:
+            try:
+                self._win.destroy()
+            except tk.TclError:
+                pass
+            self._win = None
+
+    def _on_destroy(self, event: tk.Event) -> None:
+        if event.widget is self.widget:
+            self._hide()
+
+    def _show(self) -> None:
+        self._job = None
+        if not self.text or not self.widget.winfo_exists():
+            return
+        try:
+            if not self.widget.winfo_ismapped():
+                return
+        except tk.TclError:
+            return
+        self._hide()
+        win = tk.Toplevel(self.widget.winfo_toplevel())
+        win.overrideredirect(True)
+        try:
+            win.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        frame = tk.Frame(
+            win,
+            bg="#111827",
+            highlightthickness=1,
+            highlightbackground="#374151",
+            padx=8,
+            pady=4,
+        )
+        frame.pack()
+        tk.Label(
+            frame,
+            text=self.text,
+            bg="#111827",
+            fg="#F8FAFC",
+            font=("Segoe UI", 8),
+        ).pack()
+        win.update_idletasks()
+        tw = win.winfo_reqwidth()
+        th = win.winfo_reqheight()
+        root = self.widget.winfo_toplevel()
+        wx = self.widget.winfo_rootx() + (self.widget.winfo_width() - tw) // 2
+        if self.position == "above":
+            wy = self.widget.winfo_rooty() - th - 6
+        else:
+            wy = self.widget.winfo_rooty() + self.widget.winfo_height() + 6
+        right_edge = min(win.winfo_screenwidth() - 6, root.winfo_rootx() + root.winfo_width() - 6)
+        left_edge = max(6, root.winfo_rootx() + 6)
+        sh = win.winfo_screenheight() - 40
+        px = max(left_edge, min(wx, right_edge - tw))
+        py = max(4, min(wy, sh - th - 4))
+        win.geometry(f"+{px}+{py}")
+        self._win = win
+
+
+def attach_tooltip(
+    widget: tk.Widget,
+    text: str,
+    position: str = "below",
+) -> Tooltip:
+    """Attach a hover tooltip balloon to `widget` and return the Tooltip handle."""
+    return Tooltip(widget, text, position=position)

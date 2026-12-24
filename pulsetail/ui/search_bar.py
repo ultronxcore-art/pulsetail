@@ -8,7 +8,8 @@ from typing import Callable, Optional
 
 from ..search import SearchQuery
 from .icons import get_icon
-from .theme import ThemePalette
+from .rounded import RoundedButton
+from .theme import ThemePalette, attach_tooltip
 
 
 class SearchBar(ttk.Frame):
@@ -46,56 +47,142 @@ class SearchBar(ttk.Frame):
         self.apply_palette(palette)
 
     def _build_ui(self) -> None:
-        ttk.Label(self, text="Find:", style="Surface.TLabel").pack(side=tk.LEFT, padx=(0, 4))
+        self._find_icon_lbl = tk.Label(self, text="Find:", font=("Segoe UI", 8), compound=tk.LEFT)
+        self._find_icon_lbl.pack(side=tk.LEFT, padx=(2, 4))
 
         self.entry = ttk.Entry(self, textvariable=self.query_var, width=28)
-        self.entry.pack(side=tk.LEFT, padx=(0, 4))
-
-        ttk.Button(
-            self, text="Prev", style="Tool.TButton", command=self._trigger_prev
-        ).pack(side=tk.LEFT, padx=(0, 2))
-        ttk.Button(
-            self, text="Next", style="Tool.TButton", command=self._trigger_next
-        ).pack(side=tk.LEFT, padx=(0, 6))
-
-        self.case_btn = ttk.Button(
-            self,
-            text="Aa",
-            style="Pill.TButton",
-            compound=tk.LEFT,
-            command=lambda: self._toggle_var(self.case_var),
-        )
-        self.case_btn.pack(side=tk.LEFT, padx=(0, 3))
-        self.regex_btn = ttk.Button(
-            self,
-            text=".*",
-            style="Pill.TButton",
-            compound=tk.LEFT,
-            command=lambda: self._toggle_var(self.regex_var),
-        )
-        self.regex_btn.pack(side=tk.LEFT, padx=(0, 3))
-        self.filter_btn = ttk.Button(
-            self,
-            text="Filter",
-            style="Pill.TButton",
-            compound=tk.LEFT,
-            command=lambda: self._toggle_var(self.filter_var),
-        )
-        self.filter_btn.pack(side=tk.LEFT, padx=(0, 8))
+        self.entry.pack(side=tk.LEFT, padx=(0, 6))
 
         self.status_label = tk.Label(
             self,
             text="",
-            anchor="w",
+            anchor="center",
             padx=6,
             pady=1,
             font=("Segoe UI", 8, "bold"),
         )
-        self.status_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.status_label.pack(side=tk.LEFT, padx=(0, 6))
 
-        ttk.Button(
-            self, text="×", style="Tool.TButton", width=3, command=self._on_close
-        ).pack(side=tk.RIGHT, padx=(4, 0))
+        self.case_btn = RoundedButton(
+            self,
+            text="Aa",
+            height=24,
+            pad_x=8,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_muted,
+            font_spec=("Segoe UI", 8, "bold"),
+            style_tag="Pill.TButton",
+            command=lambda: self._toggle_var(self.case_var),
+        )
+        self.case_btn.pack(side=tk.LEFT, padx=(0, 3))
+        attach_tooltip(self.case_btn, "Match case (Aa)", position="above")
+
+        self.regex_btn = RoundedButton(
+            self,
+            text=".*",
+            height=24,
+            pad_x=8,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_muted,
+            font_spec=("Consolas", 9, "bold"),
+            style_tag="Pill.TButton",
+            command=lambda: self._toggle_var(self.regex_var),
+        )
+        self.regex_btn.pack(side=tk.LEFT, padx=(0, 3))
+        attach_tooltip(self.regex_btn, "Use Regular Expression (.*)", position="above")
+
+        self.filter_btn = RoundedButton(
+            self,
+            text="Filter",
+            icon_name="filter",
+            icon_size=12,
+            height=24,
+            pad_x=8,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_muted,
+            font_spec=("Segoe UI", 8),
+            style_tag="Pill.TButton",
+            command=lambda: self._toggle_var(self.filter_var),
+        )
+        self.filter_btn.pack(side=tk.LEFT, padx=(0, 6))
+        attach_tooltip(self.filter_btn, "Filter: show only matching lines", position="above")
+
+        self.prev_btn = RoundedButton(
+            self,
+            text="Prev",
+            icon_name="up",
+            icon_size=12,
+            height=24,
+            pad_x=8,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_primary,
+            font_spec=("Segoe UI", 8),
+            command=self._trigger_prev,
+        )
+        self.prev_btn.pack(side=tk.LEFT, padx=(0, 3))
+        attach_tooltip(self.prev_btn, "Previous match (Shift+F3)", position="above")
+
+        self.next_btn = RoundedButton(
+            self,
+            text="Next",
+            icon_name="down",
+            icon_size=12,
+            height=24,
+            pad_x=8,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_primary,
+            font_spec=("Segoe UI", 8),
+            command=self._trigger_next,
+        )
+        self.next_btn.pack(side=tk.LEFT, padx=(0, 6))
+        attach_tooltip(self.next_btn, "Next match (F3 / Enter)", position="above")
+
+        self._spacer = tk.Frame(self, width=1)
+        self._spacer.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        self.close_btn = RoundedButton(
+            self,
+            text="×",
+            height=24,
+            pad_x=7,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.bg_surface,
+            border_hover=self.palette.border,
+            fg=self.palette.fg_muted,
+            fg_hover=self.palette.fg_primary,
+            font_spec=("Segoe UI", 10, "bold"),
+            command=self._on_close,
+        )
+        self.close_btn.pack(side=tk.RIGHT, padx=(4, 2))
+        attach_tooltip(self.close_btn, "Close search bar (Esc)", position="above")
 
     def _bind_events(self) -> None:
         self.query_var.trace_add("write", self._on_query_write)
@@ -112,21 +199,46 @@ class SearchBar(ttk.Frame):
         self._on_toggle()
 
     def _sync_pill_styles(self) -> None:
-        specs = (
-            (self.case_btn, self.case_var.get(), "case"),
-            (self.regex_btn, self.regex_var.get(), "regex"),
-            (self.filter_btn, self.filter_var.get(), "filter"),
-        )
-        for btn, active, icon_name in specs:
-            btn.configure(style="PillActive.TButton" if active else "Pill.TButton")
-            fg = (
-                self.palette.selection_fg
-                if active and self.palette.name != "light"
-                else (self.palette.accent if active else self.palette.fg_muted)
+        p = self.palette
+        surf = p.bg_surface
+        elev = p.bg_elevated
+        for btn, active in (
+            (self.case_btn, self.case_var.get()),
+            (self.regex_btn, self.regex_var.get()),
+            (self.filter_btn, self.filter_var.get()),
+        ):
+            btn.update_appearance(
+                parent_bg=surf,
+                fill=p.accent if active else surf,
+                fill_hover=p.accent_hover if active else elev,
+                border=p.accent if active else p.border,
+                border_hover=p.accent_hover if active else p.accent,
+                fg=p.accent_fg if active else p.fg_muted,
+                fg_hover=p.accent_fg if active else p.fg_primary,
+                icon_color=p.accent_fg if active else p.fg_muted,
+                icon_color_hover=p.accent_fg if active else p.fg_primary,
+                style_tag="PillActive.TButton" if active else "Pill.TButton",
             )
-            img = get_icon(self, icon_name, fg)
-            if img is not None:
-                btn.configure(image=img)
+        for btn in (self.prev_btn, self.next_btn):
+            btn.update_appearance(
+                parent_bg=surf,
+                fill=surf,
+                fill_hover=elev,
+                border=p.border,
+                border_hover=p.accent,
+                fg=p.fg_primary,
+                icon_color=p.fg_muted,
+                icon_color_hover=p.fg_primary,
+            )
+        self.close_btn.update_appearance(
+            parent_bg=surf,
+            fill=surf,
+            fill_hover=elev,
+            border=surf,
+            border_hover=p.border,
+            fg=p.fg_muted,
+            fg_hover=p.fg_primary,
+        )
 
     def _cancel_debounce(self) -> None:
         if self._debounce_job is not None:
@@ -212,7 +324,17 @@ class SearchBar(ttk.Frame):
         """Apply theme palette colors to non-ttk status label and pill icons."""
         self.palette = palette
         fg = palette.status_error if self._is_error else palette.fg_muted
-        self.status_label.configure(bg=palette.bg_surface, fg=fg)
+        self.status_label.configure(
+            bg=palette.bg_surface,
+            fg=fg,
+        )
+        search_img = get_icon(self, "search", palette.fg_muted, size=13)
+        self._find_icon_lbl.configure(
+            bg=palette.bg_surface,
+            fg=palette.fg_muted,
+            image=search_img if search_img is not None else "",
+        )
+        self._spacer.configure(bg=palette.bg_surface)
         self._sync_pill_styles()
 
     def reset_filter(self) -> None:

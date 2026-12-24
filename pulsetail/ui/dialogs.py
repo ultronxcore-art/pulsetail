@@ -25,6 +25,7 @@ from ..updater import (
     is_frozen_app,
     launch_windows_updater,
 )
+from .rounded import RoundedButton
 from .theme import (
     ThemePalette,
     apply_window_chrome,
@@ -32,6 +33,56 @@ from .theme import (
     get_palette,
     resolve_highlight_colors,
 )
+
+
+def _rounded_dlg_btn(
+    parent: tk.Widget,
+    text: str,
+    palette: ThemePalette,
+    command: Callable[[], None],
+    *,
+    accent: bool = False,
+    parent_bg: Optional[str] = None,
+    pad_x: int = 12,
+    height: int = 27,
+) -> RoundedButton:
+    """Create a RoundedButton styled to match dialogs and the main window."""
+    pbg = parent_bg if parent_bg is not None else palette.bg_root
+    if accent:
+        return RoundedButton(
+            parent,
+            text=text,
+            command=command,
+            parent_bg=pbg,
+            fill=palette.accent,
+            fill_hover=palette.accent_hover,
+            border=palette.accent,
+            border_hover=palette.accent_hover,
+            fg=palette.accent_fg,
+            font_spec=("Segoe UI", 9, "bold"),
+            radius=7,
+            pad_x=pad_x,
+            height=height,
+            style_tag="Accent.TButton",
+        )
+    fill = palette.bg_elevated if palette.is_dark else "#FFFFFF"
+    hover = palette.selection_bg if palette.is_dark else "#EEF2F6"
+    return RoundedButton(
+        parent,
+        text=text,
+        command=command,
+        parent_bg=pbg,
+        fill=fill,
+        fill_hover=hover,
+        border=palette.border,
+        border_hover=palette.accent,
+        fg=palette.fg_primary,
+        font_spec=("Segoe UI", 9),
+        radius=7,
+        pad_x=pad_x,
+        height=height,
+        style_tag="Tool.TButton",
+    )
 
 
 def _center_on_parent(win: tk.Toplevel, parent: tk.Tk, width: int, height: int) -> None:
@@ -124,10 +175,10 @@ class HighlightingDialog(tk.Toplevel):
         )
         self.preset_combo.pack(side=tk.LEFT, padx=(0, 8))
         self.preset_combo.bind("<<ComboboxSelected>>", self._on_preset_selected)
-        ttk.Button(preset_bar, text="New...", command=self._new_preset).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(preset_bar, text="Save As...", command=self._save_preset_as).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(preset_bar, text="Rename", command=self._rename_preset).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(preset_bar, text="Delete", command=self._delete_preset).pack(side=tk.LEFT)
+        _rounded_dlg_btn(preset_bar, "New...", self.palette, self._new_preset, pad_x=10).pack(side=tk.LEFT, padx=(0, 4))
+        _rounded_dlg_btn(preset_bar, "Save As...", self.palette, self._save_preset_as, pad_x=10).pack(side=tk.LEFT, padx=(0, 4))
+        _rounded_dlg_btn(preset_bar, "Rename", self.palette, self._rename_preset, pad_x=10).pack(side=tk.LEFT, padx=(0, 4))
+        _rounded_dlg_btn(preset_bar, "Delete", self.palette, self._delete_preset, pad_x=10).pack(side=tk.LEFT)
 
         # Left: rule list
         left = ttk.Frame(main)
@@ -151,10 +202,10 @@ class HighlightingDialog(tk.Toplevel):
 
         btn_row = ttk.Frame(left)
         btn_row.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-        ttk.Button(btn_row, text="Add", command=self._add_rule).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(btn_row, text="Remove", command=self._remove_rule).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(btn_row, text="Up", command=lambda: self._move_rule(-1)).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(btn_row, text="Down", command=lambda: self._move_rule(1)).pack(side=tk.LEFT)
+        _rounded_dlg_btn(btn_row, "Add", self.palette, self._add_rule, pad_x=12).pack(side=tk.LEFT, padx=(0, 5))
+        _rounded_dlg_btn(btn_row, "Remove", self.palette, self._remove_rule, pad_x=12).pack(side=tk.LEFT, padx=(0, 5))
+        _rounded_dlg_btn(btn_row, "Up", self.palette, lambda: self._move_rule(-1), pad_x=12).pack(side=tk.LEFT, padx=(0, 5))
+        _rounded_dlg_btn(btn_row, "Down", self.palette, lambda: self._move_rule(1), pad_x=12).pack(side=tk.LEFT)
 
         # Right: rule editor
         right = ttk.LabelFrame(main, text="Rule Properties", padding=12)
@@ -210,7 +261,7 @@ class HighlightingDialog(tk.Toplevel):
             row=7, column=0, columnspan=2, sticky="w", pady=2
         )
 
-        ttk.Button(right, text="Update Rule", command=self._commit_editor).grid(
+        _rounded_dlg_btn(right, "Update Rule", self.palette, self._commit_editor, pad_x=16).grid(
             row=8, column=0, columnspan=2, sticky="ew", pady=(12, 0)
         )
 
@@ -238,10 +289,8 @@ class HighlightingDialog(tk.Toplevel):
         # Bottom action bar
         bottom = ttk.Frame(main)
         bottom.grid(row=2, column=0, columnspan=2, sticky="e", pady=(12, 0))
-        ttk.Button(bottom, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(bottom, text="Apply", style="Accent.TButton", command=self._save_and_close).pack(
-            side=tk.RIGHT
-        )
+        _rounded_dlg_btn(bottom, "Cancel", self.palette, self.destroy, pad_x=16).pack(side=tk.RIGHT, padx=(6, 0))
+        _rounded_dlg_btn(bottom, "Apply", self.palette, self._save_and_close, accent=True, pad_x=18).pack(side=tk.RIGHT)
 
     def _refresh_list(self) -> None:
         self.listbox.delete(0, tk.END)
@@ -480,6 +529,7 @@ class OptionsDialog(tk.Toplevel):
         self.configure(bg=palette.bg_root)
 
         self.prefs = copy.deepcopy(prefs)
+        self.palette = palette
         self.on_apply = on_apply
 
         self._build_ui()
@@ -621,9 +671,9 @@ class OptionsDialog(tk.Toplevel):
         # Buttons
         btns = ttk.Frame(container)
         btns.pack(fill=tk.X, pady=(10, 0))
-        ttk.Button(btns, text="Restore Defaults", command=self._restore_defaults).pack(side=tk.LEFT)
-        ttk.Button(btns, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(btns, text="Apply", style="Accent.TButton", command=self._apply).pack(side=tk.RIGHT)
+        _rounded_dlg_btn(btns, "Restore Defaults", self.palette, self._restore_defaults, pad_x=12).pack(side=tk.LEFT)
+        _rounded_dlg_btn(btns, "Cancel", self.palette, self.destroy, pad_x=16).pack(side=tk.RIGHT, padx=(6, 0))
+        _rounded_dlg_btn(btns, "Apply", self.palette, self._apply, accent=True, pad_x=18).pack(side=tk.RIGHT)
 
     def _restore_defaults(self) -> None:
         defaults = AppPreferences()
@@ -703,7 +753,7 @@ class CliUsageDialog(tk.Toplevel):
         txt.insert("1.0", usage)
         txt.configure(state=tk.DISABLED)
         txt.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
-        ttk.Button(frame, text="Close", command=self.destroy).pack(side=tk.RIGHT)
+        _rounded_dlg_btn(frame, "Close", palette, self.destroy, pad_x=16).pack(side=tk.RIGHT)
         _finalize_dialog(self, parent, palette, 540, 320)
 
 
@@ -1020,7 +1070,7 @@ class UpdateStatusDialog(tk.Toplevel):
             justify=tk.LEFT,
         ).pack(anchor="w", pady=(4, 16))
 
-        ttk.Button(frame, text="OK", style="Accent.TButton", command=self.destroy).pack(
+        _rounded_dlg_btn(frame, "OK", palette, self.destroy, accent=True, pad_x=20).pack(
             side=tk.RIGHT
         )
 
@@ -1108,12 +1158,12 @@ class TabGroupDialog(tk.Toplevel):
         self._custom_preview.pack_propagate(False)
         self._custom_preview.pack(side=tk.LEFT, padx=(6, 4))
 
-        ttk.Button(swatch_row, text="Custom...", command=self._pick_custom_color).pack(side=tk.LEFT)
+        _rounded_dlg_btn(swatch_row, "Custom...", palette, self._pick_custom_color, pad_x=10, height=24).pack(side=tk.LEFT)
 
         btns = ttk.Frame(frame)
         btns.pack(fill=tk.X)
-        ttk.Button(btns, text="Cancel", command=self.destroy).pack(side=tk.RIGHT)
-        ttk.Button(btns, text="Save", style="Accent.TButton", command=self._on_save).pack(
+        _rounded_dlg_btn(btns, "Cancel", palette, self.destroy, pad_x=14).pack(side=tk.RIGHT)
+        _rounded_dlg_btn(btns, "Save", palette, self._on_save, accent=True, pad_x=18).pack(
             side=tk.RIGHT, padx=(0, 6)
         )
 
@@ -1310,8 +1360,8 @@ class SplitViewDialog(tk.Toplevel):
 
         btn_row = ttk.Frame(container)
         btn_row.grid(row=3, column=0, columnspan=2, sticky="e", pady=(14, 0))
-        ttk.Button(btn_row, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(btn_row, text="Split", style="Accent.TButton", command=self._apply).pack(side=tk.RIGHT)
+        _rounded_dlg_btn(btn_row, "Cancel", palette, self.destroy, pad_x=14).pack(side=tk.RIGHT, padx=(6, 0))
+        _rounded_dlg_btn(btn_row, "Split", palette, self._apply, accent=True, pad_x=18).pack(side=tk.RIGHT)
 
         self.bind("<Return>", lambda _e: self._apply())
         self.bind("<Escape>", lambda _e: self.destroy())

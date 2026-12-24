@@ -34,11 +34,13 @@ from .dialogs import (
 )
 from .icons import clear_icon_cache, get_icon
 from .log_view import LogViewerTab
+from .rounded import RoundedButton
 from .theme import (
     ThemePalette,
     ThemedMenuPopup,
     apply_menu_theme,
     apply_ttk_theme,
+    attach_tooltip,
     get_available_themes,
     get_palette,
 )
@@ -392,6 +394,44 @@ class MainWindow:
                 lambda _e, w=btn: w.configure(bg=self.palette.bg_root),
             )
             self._menu_buttons.append(btn)
+        self._quick_switch_pill = tk.Frame(
+            row,
+            bg=self.palette.bg_surface,
+            highlightthickness=1,
+            highlightbackground=self.palette.border,
+            padx=8,
+            pady=2,
+            cursor="hand2",
+        )
+        self._quick_switch_pill.pack(side=tk.RIGHT, padx=(4, 8), pady=3)
+        self._quick_switch_lbl = tk.Label(
+            self._quick_switch_pill,
+            text="Quick Switch  Ctrl+P",
+            font=("Segoe UI", 8),
+            compound=tk.LEFT,
+            bg=self.palette.bg_surface,
+            fg=self.palette.fg_muted,
+            cursor="hand2",
+        )
+        self._quick_switch_lbl.pack()
+        attach_tooltip(self._quick_switch_pill, "Quick Switch Tab (Ctrl+P)")
+        attach_tooltip(self._quick_switch_lbl, "Quick Switch Tab (Ctrl+P)")
+        for qw in (self._quick_switch_pill, self._quick_switch_lbl):
+            qw.bind("<Button-1>", lambda _e: self._open_quick_tab_switcher())
+            qw.bind(
+                "<Enter>",
+                lambda _e: (
+                    self._quick_switch_pill.configure(highlightbackground=self.palette.accent),
+                    self._quick_switch_lbl.configure(fg=self.palette.fg_primary),
+                ),
+            )
+            qw.bind(
+                "<Leave>",
+                lambda _e: (
+                    self._quick_switch_pill.configure(highlightbackground=self.palette.border),
+                    self._quick_switch_lbl.configure(fg=self.palette.fg_muted),
+                ),
+            )
         self._style_custom_menubar()
 
     @property
@@ -438,6 +478,18 @@ class MainWindow:
                 bg=self.palette.bg_root,
                 fg=self.palette.fg_primary,
             )
+        if hasattr(self, "_quick_switch_pill"):
+            self._quick_switch_pill.configure(
+                bg=self.palette.bg_surface,
+                highlightbackground=self.palette.border,
+            )
+            qs_img = get_icon(self.root, "search", self.palette.fg_muted, size=14)
+            self._quick_switch_lbl.configure(
+                bg=self.palette.bg_surface,
+                fg=self.palette.fg_muted,
+                text=" Quick Switch  Ctrl+P",
+                image=qs_img if qs_img is not None else "",
+            )
 
     def _sync_menubar_visibility(self) -> None:
         if self.prefs.hide_main_menu:
@@ -455,106 +507,200 @@ class MainWindow:
             self.root.config(menu="")
             self.custom_menubar.pack(side=tk.TOP, fill=tk.X, before=self.toolbar)
 
+    def _make_toolbar_sep(self) -> tk.Frame:
+        sep = tk.Frame(self.toolbar, bg=self.palette.border, width=1, height=20)
+        sep.pack(side=tk.LEFT, padx=6, pady=2)
+        self._toolbar_seps.append(sep)
+        return sep
+
     def _build_layout(self) -> None:
-        # Compact Modern Classic Pro toolbar
-        self.toolbar = ttk.Frame(self.root, style="Surface.TFrame", padding=(6, 4))
+        # Compact Modern Classic Pro toolbar (Print 2 layout)
+        self._toolbar_seps: List[tk.Frame] = []
+        self.toolbar = ttk.Frame(self.root, style="Surface.TFrame", padding=(8, 5))
         self.toolbar.pack(side=tk.TOP, fill=tk.X)
         self._toolbar_sep = tk.Frame(self.root, bg=self.palette.border, height=1)
         self._toolbar_sep.pack(side=tk.TOP, fill=tk.X)
         self._sync_menubar_visibility()
 
-        self.menu_hamburger_btn = ttk.Button(
+        self.menu_hamburger_btn = RoundedButton(
             self.toolbar,
-            text="☰",
-            style="Tool.TButton",
-            width=3,
+            text="",
+            icon_name="menu",
+            icon_size=14,
+            height=26,
+            pad_x=7,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_primary,
             command=self._toggle_menu_shortcut,
         )
-        self.open_tool_btn = ttk.Button(
+        attach_tooltip(self.menu_hamburger_btn, "Show / Hide Menu Bar (Alt+M)")
+
+        # Group 1: File actions (Open | Reload | Clear)
+        self.open_tool_btn = RoundedButton(
             self.toolbar,
             text="Open",
-            style="Tool.TButton",
-            compound=tk.LEFT,
+            icon_name="open",
+            icon_size=14,
+            height=26,
+            pad_x=9,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_primary,
             command=self._open_file_dialog,
         )
-        self.open_tool_btn.pack(side=tk.LEFT, padx=(0, 2))
-        self.pause_tool_btn = ttk.Button(
+        self.open_tool_btn.pack(side=tk.LEFT, padx=(0, 3))
+        attach_tooltip(self.open_tool_btn, "Open log file(s) (Ctrl+O)")
+
+        self.reload_tool_btn = RoundedButton(
             self.toolbar,
-            text="Pause",
-            style="Tool.TButton",
-            compound=tk.LEFT,
-            command=self._toggle_pause,
-        )
-        self.pause_tool_btn.pack(side=tk.LEFT, padx=(0, 2))
-        self.reload_tool_btn = ttk.Button(
-            self.toolbar,
-            text="Reload",
-            style="Tool.TButton",
-            compound=tk.LEFT,
+            text="",
+            icon_name="reload",
+            icon_size=14,
+            height=26,
+            pad_x=6,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_muted,
+            fg_hover=self.palette.fg_primary,
             command=self._reload_active_tab,
         )
-        self.reload_tool_btn.pack(side=tk.LEFT, padx=(0, 2))
-        self.clear_tool_btn = ttk.Button(
+        self.reload_tool_btn.pack(side=tk.LEFT, padx=(0, 3))
+        attach_tooltip(self.reload_tool_btn, "Reload active file from disk (F5)")
+
+        self.clear_tool_btn = RoundedButton(
             self.toolbar,
-            text="Clear",
-            style="Tool.TButton",
-            compound=tk.LEFT,
+            text="",
+            icon_name="clear",
+            icon_size=14,
+            height=26,
+            pad_x=6,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_muted,
+            fg_hover=self.palette.fg_primary,
             command=self._clear_active_view,
         )
-        self.clear_tool_btn.pack(side=tk.LEFT, padx=(0, 6))
+        self.clear_tool_btn.pack(side=tk.LEFT)
+        attach_tooltip(self.clear_tool_btn, "Clear view buffer (Ctrl+L)")
 
-        self.hl_tool_btn = ttk.Button(
+        self._make_toolbar_sep()
+
+        # Group 2: Live Follow Tail pill (TRUE anti-aliased rounded blue pill!)
+        self.follow_tool_btn = RoundedButton(
             self.toolbar,
-            text="Highlighting",
-            style="Tool.TButton",
-            compound=tk.LEFT,
+            text="Follow",
+            icon_name="follow",
+            icon_size=14,
+            height=26,
+            pad_x=10,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.accent,
+            fill_hover=self.palette.accent_hover,
+            border=self.palette.accent,
+            border_hover=self.palette.accent_hover,
+            fg=self.palette.accent_fg,
+            font_spec=("Segoe UI", 9, "bold"),
+            style_tag="PillActive.TButton",
+            command=self._toggle_follow_tail,
+        )
+        self.follow_tool_btn.pack(side=tk.LEFT)
+        attach_tooltip(self.follow_tool_btn, "Follow Tail: auto-scroll to newest lines")
+
+        self._make_toolbar_sep()
+
+        # Group 3: Highlight | Preset | Find | Split
+        self.hl_tool_btn = RoundedButton(
+            self.toolbar,
+            text="Highlight",
+            icon_name="highlight",
+            icon_size=14,
+            height=26,
+            pad_x=9,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_primary,
+            icon_color=self.palette.accent,
             command=self._open_highlighting_dialog,
         )
-        self.hl_tool_btn.pack(side=tk.LEFT, padx=(0, 2))
-        self.preset_combo = ttk.Combobox(
-            self.toolbar,
-            textvariable=self.active_highlight_preset_var,
-            values=list(self.prefs.highlight_presets.keys()),
-            state="readonly",
-            width=14,
-        )
-        self.preset_combo.pack(side=tk.LEFT, padx=(0, 6))
-        self.preset_combo.bind(
-            "<<ComboboxSelected>>",
-            lambda _e: self._select_highlight_preset(self.active_highlight_preset_var.get()),
-        )
+        self.hl_tool_btn.pack(side=tk.LEFT, padx=(0, 4))
+        attach_tooltip(self.hl_tool_btn, "Manage Highlighting rules & presets")
 
-        self.split_btn = ttk.Button(
+        self.preset_btn = RoundedButton(
+            self.toolbar,
+            text=f"{self.prefs.active_highlight_preset}  ▾",
+            height=26,
+            pad_x=9,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_primary,
+        )
+        self.preset_btn.pack(side=tk.LEFT, padx=(0, 4))
+        self.preset_btn.bind("<Button-1>", self._show_preset_quick_menu, add="+")
+        attach_tooltip(self.preset_btn, "Switch active highlight preset")
+
+        self.find_tool_btn = RoundedButton(
+            self.toolbar,
+            text="Find",
+            icon_name="search",
+            icon_size=14,
+            height=26,
+            pad_x=9,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_primary,
+            command=lambda: self._open_search(filter_mode=False),
+        )
+        self.find_tool_btn.pack(side=tk.LEFT, padx=(0, 3))
+        attach_tooltip(self.find_tool_btn, "Find in active log (Ctrl+F)")
+
+        self.split_btn = RoundedButton(
             self.toolbar,
             text="Split",
-            style="Tool.TButton",
-            compound=tk.LEFT,
+            icon_name="split",
+            icon_size=14,
+            height=26,
+            pad_x=9,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_primary,
             command=self._toggle_split_view,
         )
-        self.split_btn.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.follow_chk = ttk.Checkbutton(
-            self.toolbar,
-            text="Follow Tail",
-            style="Surface.TCheckbutton",
-            variable=self.follow_var,
-            command=self._toggle_follow_tail_from_check,
-        )
-        self.follow_chk.pack(side=tk.LEFT, padx=(2, 6))
-
-        self.enc_combo = ttk.Combobox(
-            self.toolbar,
-            textvariable=self.encoding_var,
-            values=["UTF-8", "ANSI", "ASCII"],
-            state="readonly",
-            width=7,
-        )
-        self.enc_combo.set("UTF-8")
-        self.enc_combo.pack(side=tk.RIGHT, padx=(4, 0))
-        self.enc_combo.bind(
-            "<<ComboboxSelected>>",
-            lambda _e: self._set_active_encoding(self.encoding_var.get().lower()),
-        )
+        self.split_btn.pack(side=tk.LEFT)
+        attach_tooltip(self.split_btn, "Split View: compare two logs side by side")
 
         # Optional update notification banner (shown only when an update is available)
         self.update_banner = tk.Frame(self.root, bg=self.palette.banner_bg, padx=8, pady=4)
@@ -580,117 +726,179 @@ class MainWindow:
             command=self._open_update_dialog_from_banner,
         ).pack(side=tk.RIGHT, padx=(4, 0))
 
-        # Bottom interactive Status Bar (packed before workspace so it always stays pinned)
+        # Bottom interactive Status Bar:
+        # Pack FIXED left & ALL fixed right widgets BEFORE expanding info_bar so nothing ever clips!
+        self._info_bar_full_text: str = "Select a log file to view..."
         self._status_sep = tk.Frame(self.root, bg=self.palette.border, height=1)
         self._status_sep.pack(side=tk.BOTTOM, fill=tk.X)
-        self.status_bar = tk.Frame(self.root, bg=self.palette.bg_surface, height=24)
+        self.status_bar = tk.Frame(self.root, bg=self.palette.bg_surface, height=28)
         self.status_bar.pack(side=tk.BOTTOM, fill=tk.X)
 
-        self.live_badge = tk.Label(
+        self.live_badge = RoundedButton(
             self.status_bar,
-            text="● LIVE",
-            font=("Segoe UI", 8, "bold"),
+            text="● IDLE",
+            height=21,
+            pad_x=8,
+            radius=10,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_muted,
+            font_spec=("Segoe UI", 8, "bold"),
+            command=self._toggle_follow_tail,
+        )
+        self.live_badge.pack(side=tk.LEFT, padx=(6, 4), pady=4)
+        attach_tooltip(self.live_badge, "Live tail status (click to toggle Follow Tail)", position="above")
+
+        # Right-side fixed controls packed right-to-left BEFORE expanding info_bar
+        self.sb_theme_btn = RoundedButton(
+            self.status_bar,
+            text=self.palette.label,
+            icon_name="theme",
+            icon_size=13,
+            height=21,
+            pad_x=8,
+            radius=10,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.bg_surface,
+            border_hover=self.palette.border,
+            fg=self.palette.fg_muted,
+            fg_hover=self.palette.fg_primary,
+            font_spec=("Segoe UI", 8),
+        )
+        self.sb_theme_btn.pack(side=tk.RIGHT, padx=(3, 6), pady=4)
+        self.sb_theme_btn.bind("<Button-1>", self._show_theme_quick_menu, add="+")
+        attach_tooltip(self.sb_theme_btn, "Switch color theme", position="above")
+
+        self.sb_enc_btn = RoundedButton(
+            self.status_bar,
+            text="UTF-8",
+            height=21,
+            pad_x=8,
+            radius=10,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_primary,
+            font_spec=("Segoe UI", 8),
+            command=self._cycle_encoding,
+        )
+        self.sb_enc_btn.pack(side=tk.RIGHT, padx=2, pady=4)
+        attach_tooltip(self.sb_enc_btn, "Click to cycle encoding (UTF-8 / ANSI / ASCII)", position="above")
+
+        self.sb_line_btn = RoundedButton(
+            self.status_bar,
+            text="",
+            icon_name="hash",
+            icon_size=12,
+            height=21,
+            pad_x=7,
+            radius=10,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_muted,
+            font_spec=("Segoe UI", 8),
+            command=self._toggle_line_numbers,
+        )
+        self.sb_line_btn.pack(side=tk.RIGHT, padx=2, pady=4)
+        attach_tooltip(self.sb_line_btn, "Toggle line numbers gutter", position="above")
+
+        self.sb_wrap_btn = RoundedButton(
+            self.status_bar,
+            text="Wrap",
+            icon_name="wrap",
+            icon_size=12,
+            height=21,
+            pad_x=8,
+            radius=10,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_muted,
+            font_spec=("Segoe UI", 8),
+            command=self._toggle_wrap,
+        )
+        self.sb_wrap_btn.pack(side=tk.RIGHT, padx=2, pady=4)
+        attach_tooltip(self.sb_wrap_btn, "Toggle word wrapping", position="above")
+
+        self.sb_stats_label = tk.Label(
+            self.status_bar,
+            text="",
+            font=("Segoe UI", 8),
             padx=8,
             pady=2,
-            cursor="hand2",
             bg=self.palette.bg_surface,
-            fg=self.palette.status_unchanged,
+            fg=self.palette.fg_muted,
         )
-        self.live_badge.pack(side=tk.LEFT, padx=(4, 2), pady=1)
-        self.live_badge.bind("<Button-1>", lambda _e: self._toggle_pause())
+        self.sb_stats_label.pack(side=tk.RIGHT, padx=(4, 2), pady=4)
 
+        self.sb_warn_badge = RoundedButton(
+            self.status_bar,
+            text="WARN 0",
+            height=21,
+            pad_x=8,
+            radius=10,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.hl_warn_bg,
+            border=self.palette.border,
+            border_hover=self.palette.status_changed,
+            fg=self.palette.fg_muted,
+            font_spec=("Segoe UI", 7, "bold"),
+            command=lambda: self._filter_severity("WARN"),
+        )
+        self.sb_warn_badge.pack(side=tk.RIGHT, padx=(2, 2), pady=4)
+        attach_tooltip(self.sb_warn_badge, "Filter warning lines (WARN)", position="above")
+
+        self.sb_err_badge = RoundedButton(
+            self.status_bar,
+            text="ERR 0",
+            height=21,
+            pad_x=8,
+            radius=10,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.status_error_bg,
+            border=self.palette.border,
+            border_hover=self.palette.status_error,
+            fg=self.palette.fg_muted,
+            font_spec=("Segoe UI", 7, "bold"),
+            command=lambda: self._filter_severity("ERROR"),
+        )
+        self.sb_err_badge.pack(side=tk.RIGHT, padx=(4, 2), pady=4)
+        attach_tooltip(
+            self.sb_err_badge,
+            "Filter error lines (ERROR|FATAL|EXCEPTION|CRITICAL)",
+            position="above",
+        )
+
+        # Packed LAST so it cleanly fills remaining middle space without clipping right widgets!
         self.info_bar = tk.Label(
             self.status_bar,
             text="Select a log file to view...",
             anchor="w",
             padx=6,
             pady=2,
+            width=1,
             bg=self.palette.bg_surface,
             fg=self.palette.fg_muted,
             font=("Segoe UI", 8),
         )
         self._apply_info_bar_chrome()
-        self.info_bar.pack(side=tk.LEFT, fill=tk.X, expand=True, pady=1)
-
-        # Right-side interactive status bar pills (packed right-to-left)
-        self.sb_theme_btn = tk.Label(
-            self.status_bar,
-            text=f" {self.palette.label}",
-            compound=tk.LEFT,
-            font=("Segoe UI", 8),
-            padx=6,
-            pady=2,
-            cursor="hand2",
-            bg=self.palette.bg_surface,
-            fg=self.palette.fg_muted,
-        )
-        self.sb_theme_btn.pack(side=tk.RIGHT, padx=(2, 4), pady=1)
-        self.sb_theme_btn.bind("<Button-1>", self._show_theme_quick_menu)
-
-        self.sb_enc_btn = tk.Label(
-            self.status_bar,
-            text="UTF-8",
-            font=("Segoe UI", 8),
-            padx=6,
-            pady=2,
-            cursor="hand2",
-            bg=self.palette.bg_surface,
-            fg=self.palette.fg_muted,
-        )
-        self.sb_enc_btn.pack(side=tk.RIGHT, padx=2, pady=1)
-        self.sb_enc_btn.bind("<Button-1>", lambda _e: self._cycle_encoding())
-
-        self.sb_line_btn = tk.Label(
-            self.status_bar,
-            text="#",
-            font=("Segoe UI", 8, "bold"),
-            padx=6,
-            pady=2,
-            cursor="hand2",
-            bg=self.palette.bg_surface,
-            fg=self.palette.fg_primary if self.prefs.show_line_markers else self.palette.fg_muted,
-        )
-        self.sb_line_btn.pack(side=tk.RIGHT, padx=2, pady=1)
-        self.sb_line_btn.bind("<Button-1>", lambda _e: self._toggle_line_numbers())
-
-        self.sb_wrap_btn = tk.Label(
-            self.status_bar,
-            text="Wrap",
-            font=("Segoe UI", 8),
-            padx=6,
-            pady=2,
-            cursor="hand2",
-            bg=self.palette.bg_surface,
-            fg=self.palette.fg_primary if self.prefs.wrap_column > 0 else self.palette.fg_muted,
-        )
-        self.sb_wrap_btn.pack(side=tk.RIGHT, padx=2, pady=1)
-        self.sb_wrap_btn.bind("<Button-1>", lambda _e: self._toggle_wrap())
-
-        self.sb_warn_badge = tk.Label(
-            self.status_bar,
-            text="WARN 0",
-            font=("Segoe UI", 8, "bold"),
-            padx=6,
-            pady=2,
-            cursor="hand2",
-            bg=self.palette.bg_surface,
-            fg=self.palette.status_changed,
-        )
-        self.sb_warn_badge.pack(side=tk.RIGHT, padx=2, pady=1)
-        self.sb_warn_badge.bind("<Button-1>", lambda _e: self._filter_severity("WARN"))
-
-        self.sb_err_badge = tk.Label(
-            self.status_bar,
-            text="ERR 0",
-            font=("Segoe UI", 8, "bold"),
-            padx=6,
-            pady=2,
-            cursor="hand2",
-            bg=self.palette.bg_surface,
-            fg=self.palette.status_error,
-        )
-        self.sb_err_badge.pack(side=tk.RIGHT, padx=2, pady=1)
-        self.sb_err_badge.bind("<Button-1>", lambda _e: self._filter_severity("ERROR"))
+        self.info_bar.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6), pady=4)
+        self.info_bar.bind("<Configure>", self._on_info_bar_resize)
+        self._info_bar_tooltip = attach_tooltip(self.info_bar, "", position="above")
 
         self._apply_toolbar_icons()
 
@@ -700,7 +908,7 @@ class MainWindow:
 
         # Group filter strip & Tab strip
         self.group_strip = tk.Frame(self.workspace, bg=self.palette.bg_surface, height=24)
-        self.tab_strip = tk.Frame(self.workspace, bg=self.palette.bg_surface, height=24)
+        self.tab_strip = tk.Frame(self.workspace, bg=self.palette.bg_surface, height=26)
         self.content_area = ttk.Frame(self.workspace)
         self.split_paned = tk.PanedWindow(
             self.content_area,
@@ -1220,44 +1428,35 @@ class MainWindow:
         def _make_filter_pill(key: str, label: str, dot_color: Optional[str] = None, allow_menu: bool = False) -> None:
             is_sel = self.prefs.active_tab_group == key
             if dot_color:
-                bg = self._blend_hex(dot_color, self.palette.bg_surface, 0.20 if is_sel else 0.09)
-                border = dot_color if is_sel else self._blend_hex(dot_color, self.palette.border, 0.40)
+                bg = self._blend_hex(dot_color, self.palette.bg_surface, 0.18 if is_sel else 0.08)
+                border = dot_color if is_sel else self._blend_hex(dot_color, self.palette.border, 0.45)
                 fg = self.palette.fg_primary if is_sel else self.palette.fg_muted
+                text_val = f"● {label}"
             else:
                 bg = self._blend_hex(self.palette.accent, self.palette.bg_surface, 0.16 if is_sel else 0.0)
                 border = self.palette.accent if is_sel else self.palette.border
-                fg = self.palette.fg_primary if is_sel else self.palette.fg_muted
-            pill = tk.Frame(
+                fg = self.palette.accent if is_sel else self.palette.fg_muted
+                text_val = label
+            pill = RoundedButton(
                 self.group_strip,
-                bg=bg,
-                padx=8,
-                pady=2,
-                highlightthickness=1,
-                highlightbackground=border,
-                cursor="hand2",
+                text=text_val,
+                height=22,
+                pad_x=10,
+                radius=11,
+                parent_bg=self.palette.bg_surface,
+                fill=bg,
+                fill_hover=self.palette.bg_elevated,
+                border=border,
+                border_hover=dot_color or self.palette.accent,
+                fg=fg,
+                font_spec=("Segoe UI", 8, "bold" if is_sel else "normal"),
+                command=lambda k=key: self._set_active_group_filter(k),
             )
             pill.pack(side=tk.LEFT, padx=(4, 0), pady=(3, 2))
             if key:
                 self._group_pills.append((key, pill))
-            widgets: List[tk.Widget] = [pill]
-            if dot_color:
-                dot = tk.Label(pill, text="●", fg=dot_color, bg=bg, font=("Segoe UI", 8), cursor="hand2")
-                dot.pack(side=tk.LEFT, padx=(0, 3))
-                widgets.append(dot)
-            lbl = tk.Label(
-                pill,
-                text=label,
-                fg=fg,
-                bg=bg,
-                font=("Segoe UI", 8, "bold" if is_sel else "normal"),
-                cursor="hand2",
-            )
-            lbl.pack(side=tk.LEFT)
-            widgets.append(lbl)
-            for w in widgets:
-                w.bind("<Button-1>", lambda _e, k=key: self._set_active_group_filter(k))
-                if allow_menu:
-                    w.bind("<Button-3>", lambda e, g=key: self._show_group_context_menu(e, g))
+            if allow_menu:
+                pill.bind("<Button-3>", lambda e, g=key: self._show_group_context_menu(e, g))
 
         _make_filter_pill("", f"All ({len(self.tabs)})")
         for grp in all_groups:
@@ -1380,6 +1579,7 @@ class MainWindow:
             child.destroy()
         self._tab_pills = []
         self._tab_dots: List[tk.Label] = []
+        self._tab_badges: List[Optional[RoundedButton]] = []
         self._tab_pill_widgets = []
         self._grp_btn_frame = None
         self._visible_tab_indices = self._compute_visible_tab_indices()
@@ -1445,24 +1645,30 @@ class MainWindow:
             )
             lbl.pack(side=tk.LEFT)
             err_cnt = getattr(tab, "error_count", 0)
-            warn_cnt = getattr(tab, "warn_count", 0)
             badge_widgets: List[tk.Widget] = []
-            if not is_combined_split and (err_cnt > 0 or warn_cnt > 0):
-                badge_text = f" {err_cnt}E" if err_cnt > 0 else ""
-                if warn_cnt > 0:
-                    badge_text += f" {warn_cnt}W"
-                badge_fg = self.palette.status_error if err_cnt > 0 else self.palette.status_changed
-                sev_lbl = tk.Label(
+            sev_badge: Optional[RoundedButton] = None
+            if not is_combined_split and err_cnt > 0:
+                sev_lbl = RoundedButton(
                     body,
-                    text=badge_text.strip(),
-                    fg=badge_fg,
-                    bg=bg,
-                    font=("Segoe UI", 7, "bold"),
+                    text=str(err_cnt),
+                    height=18,
+                    pad_x=6,
+                    radius=9,
+                    parent_bg=bg,
+                    fill=self.palette.status_error_bg,
+                    fill_hover=self.palette.status_error_bg,
+                    border=self._blend_hex(
+                        self.palette.status_error, self.palette.bg_surface, 0.45
+                    ),
+                    border_hover=self.palette.status_error,
+                    fg=self.palette.status_error_fg,
+                    font_spec=("Segoe UI", 7, "bold"),
                     cursor="hand2",
-                    padx=3,
                 )
-                sev_lbl.pack(side=tk.LEFT, padx=(3, 0))
+                sev_lbl.pack(side=tk.LEFT, padx=(5, 0))
                 badge_widgets.append(sev_lbl)
+                sev_badge = sev_lbl
+            self._tab_badges.append(sev_badge)
             close_lbl = tk.Label(
                 body,
                 text="×",
@@ -1488,26 +1694,28 @@ class MainWindow:
             close_lbl.bind("<Enter>", lambda _e, c=close_lbl: self._on_close_enter(c), add="+")
             close_lbl.bind("<Leave>", lambda _e, p=pill, c=close_lbl: self._on_close_leave(p, c), add="+")
 
-        # Quick '+' button at end of tab strip
+        # Quick '+' button at end of tab strip with anti-aliased icon
+        plus_img = get_icon(self.root, "plus", self.palette.fg_muted, size=14)
         plus_btn = tk.Label(
             self.tab_strip,
-            text="+",
+            text="" if plus_img is not None else "+",
+            image=plus_img if plus_img is not None else "",
             bg=self.palette.bg_surface,
             fg=self.palette.fg_muted,
-            font=("Segoe UI", 10, "bold"),
-            padx=7,
-            pady=1,
+            padx=6,
+            pady=4,
             cursor="hand2",
         )
-        plus_btn.pack(side=tk.LEFT, padx=(4, 2), pady=(2, 2))
+        plus_btn.pack(side=tk.LEFT, padx=(4, 2), pady=(3, 3))
+        attach_tooltip(plus_btn, "Open new log tab (Ctrl+O)")
         plus_btn.bind("<Button-1>", lambda _e: self._open_file_dialog())
         plus_btn.bind(
             "<Enter>",
-            lambda _e, b=plus_btn: b.configure(bg=self.palette.bg_elevated, fg=self.palette.fg_primary),
+            lambda _e, b=plus_btn: b.configure(bg=self.palette.bg_elevated),
         )
         plus_btn.bind(
             "<Leave>",
-            lambda _e, b=plus_btn: b.configure(bg=self.palette.bg_surface, fg=self.palette.fg_muted),
+            lambda _e, b=plus_btn: b.configure(bg=self.palette.bg_surface),
         )
 
     def _build_fixed_group_button(self) -> None:
@@ -1727,6 +1935,7 @@ class MainWindow:
         pill = self._tab_pills[index]
         tab_idx = self._visible_tab_indices[index]
         is_active = tab_idx == self.active_index
+        # Use tighter 1-pixel subtle border and clean elevated bg for active tab
         if state in ("pressed", "dragging"):
             bg = self.palette.selection_bg
             border = self.palette.accent
@@ -1758,6 +1967,10 @@ class MainWindow:
             close_cursor = cursor if state == "dragging" else "hand2"
             close_fg = fg if state in ("pressed", "dragging") else self.palette.fg_muted
             close_lbl.configure(bg=bg, fg=close_fg, cursor=close_cursor)
+        if index < len(getattr(self, "_tab_badges", [])):
+            badge = self._tab_badges[index]
+            if badge is not None and badge.winfo_exists():
+                badge.update_appearance(parent_bg=bg)
 
     def _cancel_tab_animation(self) -> None:
         if self._tab_anim_job is not None:
@@ -1813,7 +2026,7 @@ class MainWindow:
 
         if step + 1 < total_steps:
             self._tab_anim_job = self.root.after(
-                16,
+                12,
                 lambda: self._animate_tab_pills(targets, on_done=on_done, step=step + 1, total_steps=total_steps),
             )
         else:
@@ -1843,10 +2056,13 @@ class MainWindow:
             is_target = key == target_key
             is_sel = self.prefs.active_tab_group == key
             border = self.palette.accent if (is_target or is_sel) else self.palette.border
-            pill.configure(
-                highlightbackground=border,
-                highlightthickness=2 if is_target else 1,
-            )
+            if isinstance(pill, RoundedButton):
+                pill.update_appearance(border=border)
+            else:
+                pill.configure(
+                    highlightbackground=border,
+                    highlightthickness=2 if is_target else 1,
+                )
 
     def _show_drag_ghost(self, tab_idx: int, x_root: int, y_root: int) -> None:
         if self._drag_ghost_win is None or not self._drag_ghost_win.winfo_exists():
@@ -1910,7 +2126,7 @@ class MainWindow:
         if not self._dragging_tab:
             y_root = getattr(event, "y_root", self._drag_start_y)
             dy = abs(y_root - self._drag_start_y) if isinstance(y_root, (int, float)) else 0
-            if abs(event.x_root - self._drag_start_x) < 6 and dy < 6:
+            if abs(event.x_root - self._drag_start_x) < 4 and dy < 4:
                 return
             self._dragging_tab = True
             self.root.configure(cursor="fleur")
@@ -1978,6 +2194,9 @@ class MainWindow:
             self._tab_pills.insert(target, pill)
             dot = self._tab_dots.pop(curr)
             self._tab_dots.insert(target, dot)
+            if curr < len(self._tab_badges) and target <= len(self._tab_badges):
+                bdg = self._tab_badges.pop(curr)
+                self._tab_badges.insert(target, bdg)
             pw = self._tab_pill_widgets.pop(curr)
             self._tab_pill_widgets.insert(target, pw)
             w = self._drag_widths.pop(curr)
@@ -2043,15 +2262,26 @@ class MainWindow:
 
     def _refresh_tab_dots(self) -> None:
         dots = getattr(self, "_tab_dots", [])
+        badges = getattr(self, "_tab_badges", [])
         if len(dots) != len(self._visible_tab_indices):
             self._render_tab_strip()
             return
-        for dot, tab_idx in zip(dots, self._visible_tab_indices):
+        for pos, (dot, tab_idx) in enumerate(zip(dots, self._visible_tab_indices)):
             if not (0 <= tab_idx < len(self.tabs)):
                 continue
-            color = self._status_color(self.tabs[tab_idx].status)
+            tab = self.tabs[tab_idx]
+            color = self._status_color(tab.status)
             if str(dot.cget("fg")) != color:
                 dot.configure(fg=color)
+            if pos < len(badges):
+                badge = badges[pos]
+                err_cnt = getattr(tab, "error_count", 0)
+                if badge is not None and badge.winfo_exists() and err_cnt > 0:
+                    if badge.cget("text") != str(err_cnt):
+                        badge.update_appearance(text=str(err_cnt))
+                elif badge is None and err_cnt > 0:
+                    self._render_tab_strip()
+                    return
 
     def _show_tab_context_menu(self, event: tk.Event, index: int) -> None:
         self.select_tab(index)
@@ -2289,33 +2519,105 @@ class MainWindow:
                 )
 
     def _apply_toolbar_icons(self) -> None:
-        fg = self.palette.fg_primary
-        muted = self.palette.fg_muted
-        icon_map = (
+        p = self.palette
+        surf = p.bg_surface
+        elev = p.bg_elevated
+        fg = p.fg_primary
+        muted = p.fg_muted
+        bd = p.border
+        for btn, icon_name, ic in (
+            (self.menu_hamburger_btn, "menu", fg),
             (self.open_tool_btn, "open", fg),
-            (self.reload_tool_btn, "reload", fg),
-            (self.clear_tool_btn, "clear", fg),
-            (self.hl_tool_btn, "highlight", self.palette.accent),
+            (self.reload_tool_btn, "reload", muted),
+            (self.clear_tool_btn, "clear", muted),
+            (self.hl_tool_btn, "highlight", p.accent),
+            (self.find_tool_btn, "search", fg),
             (self.split_btn, "split", fg),
+        ):
+            btn.update_appearance(
+                icon_name=icon_name,
+                parent_bg=surf,
+                fill=surf,
+                fill_hover=elev,
+                border=bd,
+                border_hover=p.accent,
+                fg=fg if btn in (self.open_tool_btn, self.hl_tool_btn, self.find_tool_btn, self.split_btn) else muted,
+                fg_hover=fg,
+                icon_color=ic,
+                icon_color_hover=p.accent if btn is self.hl_tool_btn else fg,
+            )
+        if hasattr(self, "preset_btn"):
+            self.preset_btn.update_appearance(
+                text=f"{self.prefs.active_highlight_preset}  ▾",
+                parent_bg=surf,
+                fill=surf,
+                fill_hover=elev,
+                border=bd,
+                border_hover=p.accent,
+                fg=fg,
+            )
+        self.sb_theme_btn.update_appearance(
+            text=p.label,
+            parent_bg=surf,
+            fill=surf,
+            fill_hover=elev,
+            border=surf,
+            border_hover=bd,
+            fg=muted,
+            fg_hover=fg,
+            icon_color=muted,
         )
-        for btn, icon_name, color in icon_map:
-            img = get_icon(self.root, icon_name, color)
-            if img is not None:
-                btn.configure(image=img)
-        theme_img = get_icon(self.root, "theme", muted)
-        if theme_img is not None:
-            self.sb_theme_btn.configure(image=theme_img)
-        self._update_pause_button_visual()
+        self._update_follow_button_visual()
 
-    def _update_pause_button_visual(self) -> None:
+    def _show_preset_quick_menu(self, _event: tk.Event) -> None:
+        menu = tk.Menu(self.root, tearoff=0)
+        for name in self.prefs.highlight_presets:
+            menu.add_radiobutton(
+                label=name,
+                variable=self.active_highlight_preset_var,
+                value=name,
+                command=lambda n=name: self._select_highlight_preset(n),
+            )
+        x = self.preset_btn.winfo_rootx()
+        y = self.preset_btn.winfo_rooty() + self.preset_btn.winfo_height() + 3
+        if self.palette.name == "light":
+            apply_menu_theme(menu, self.palette)
+            try:
+                menu.tk_popup(x, y)
+            finally:
+                menu.grab_release()
+        else:
+            self._menu_popup.show(menu, x, y)
+
+    def _update_follow_button_visual(self) -> None:
         tab = self._active_tab()
-        is_paused = bool(tab and tab.paused)
-        icon_name = "play" if is_paused else "pause"
-        color = self.palette.status_changed if is_paused else self.palette.fg_primary
-        img = get_icon(self.root, icon_name, color)
-        self.pause_tool_btn.configure(text="Resume" if is_paused else "Pause")
-        if img is not None:
-            self.pause_tool_btn.configure(image=img)
+        following = bool(tab.follow_tail) if tab is not None else self.follow_var.get()
+        p = self.palette
+        self.follow_tool_btn.update_appearance(
+            text="Follow",
+            icon_name="follow",
+            parent_bg=p.bg_surface,
+            fill=p.accent if following else p.bg_surface,
+            fill_hover=p.accent_hover if following else p.bg_elevated,
+            border=p.accent if following else p.border,
+            border_hover=p.accent_hover if following else p.accent,
+            fg=p.accent_fg if following else p.fg_muted,
+            fg_hover=p.accent_fg if following else p.fg_primary,
+            icon_color=p.accent_fg if following else p.fg_muted,
+            icon_color_hover=p.accent_fg if following else p.fg_primary,
+            font_spec=("Segoe UI", 9, "bold" if following else "normal"),
+            style_tag="PillActive.TButton" if following else "Tool.TButton",
+        )
+
+    def _toggle_pin_from_toolbar(self) -> None:
+        self.always_on_top_var.set(not self.always_on_top_var.get())
+        self._toggle_always_on_top()
+        self._apply_toolbar_icons()
+
+    def _copy_active_path_from_toolbar(self) -> None:
+        tab = self._active_tab()
+        if tab is not None:
+            tab.copy_file_path()
 
     def _toggle_split_sync_scroll(self) -> None:
         self.split_sync_scroll = not self.split_sync_scroll
@@ -2454,10 +2756,41 @@ class MainWindow:
             self.root.after_cancel(self._status_flash_job)
             self._status_flash_job = None
 
+    @staticmethod
+    def _truncate_middle(text: str, max_chars: int) -> str:
+        if max_chars <= 0 or len(text) <= max_chars:
+            return text
+        if max_chars <= 6:
+            return text[:max_chars]
+        keep_left = max(4, (max_chars - 1) // 2)
+        keep_right = max(4, max_chars - 1 - keep_left)
+        return f"{text[:keep_left]}…{text[-keep_right:]}"
+
+    def _set_info_bar_text(self, full_text: str, bg: str, fg: str) -> None:
+        self._info_bar_full_text = full_text
+        if hasattr(self, "_info_bar_tooltip"):
+            self._info_bar_tooltip.set_text(full_text)
+        avail_w = self.info_bar.winfo_width()
+        if avail_w > 20:
+            # Approximate average glyph width for Segoe UI 8pt (~5.8px)
+            max_chars = max(12, int((avail_w - 14) / 5.8))
+            shown = self._truncate_middle(full_text, max_chars)
+        else:
+            shown = full_text
+        self.info_bar.configure(text=shown, bg=bg, fg=fg)
+
+    def _on_info_bar_resize(self, event: tk.Event) -> None:
+        if event.width <= 20:
+            return
+        max_chars = max(12, int((event.width - 14) / 5.8))
+        shown = self._truncate_middle(self._info_bar_full_text, max_chars)
+        if str(self.info_bar.cget("text")) != shown:
+            self.info_bar.configure(text=shown)
+
     def _show_transient_status(self, message: str, duration_ms: int = 2000) -> None:
         self._cancel_status_flash()
-        self.info_bar.configure(
-            text=message,
+        self._set_info_bar_text(
+            message,
             bg=self.palette.bg_info_bar,
             fg=self.palette.fg_primary,
         )
@@ -2469,69 +2802,157 @@ class MainWindow:
 
     def _sync_controls_from_active(self) -> None:
         tab = self._active_tab()
-        self._update_pause_button_visual()
-        self.sb_wrap_btn.configure(
-            fg=self.palette.accent if self.prefs.wrap_column > 0 else self.palette.fg_muted,
-            font=("Segoe UI", 8, "bold" if self.prefs.wrap_column > 0 else "normal"),
+        self._update_follow_button_visual()
+        p = self.palette
+        surf = p.bg_surface
+        elev = p.bg_elevated
+
+        wrap_on = self.prefs.wrap_column > 0
+        line_on = self.prefs.show_line_markers
+        self.sb_wrap_btn.update_appearance(
+            parent_bg=surf,
+            fill=self._blend_hex(p.accent, surf, 0.14) if wrap_on else surf,
+            fill_hover=elev,
+            border=p.accent if wrap_on else p.border,
+            border_hover=p.accent,
+            fg=p.accent if wrap_on else p.fg_muted,
+            icon_color=p.accent if wrap_on else p.fg_muted,
         )
-        self.sb_line_btn.configure(
-            fg=self.palette.accent if self.prefs.show_line_markers else self.palette.fg_muted,
+        self.sb_line_btn.update_appearance(
+            text="",
+            parent_bg=surf,
+            fill=self._blend_hex(p.accent, surf, 0.14) if line_on else surf,
+            fill_hover=elev,
+            border=p.accent if line_on else p.border,
+            border_hover=p.accent,
+            fg=p.accent if line_on else p.fg_muted,
+            icon_color=p.accent if line_on else p.fg_muted,
         )
-        self.sb_theme_btn.configure(text=f" {self.palette.label}")
+        self.sb_theme_btn.update_appearance(
+            text=p.label,
+            parent_bg=surf,
+            fill=surf,
+            fill_hover=elev,
+            border=surf,
+            border_hover=p.border,
+            fg=p.fg_muted,
+            fg_hover=p.fg_primary,
+        )
 
         if tab is None:
             self.follow_var.set(True)
             self.encoding_var.set("UTF-8")
-            self.sb_enc_btn.configure(text="UTF-8")
-            self.sb_err_badge.configure(text="ERR 0", fg=self.palette.fg_muted)
-            self.sb_warn_badge.configure(text="WARN 0", fg=self.palette.fg_muted)
-            self.live_badge.configure(text="● IDLE", fg=self.palette.fg_muted)
+            self.sb_enc_btn.update_appearance(
+                text="UTF-8",
+                parent_bg=surf,
+                fill=surf,
+                fill_hover=elev,
+                border=p.border,
+                border_hover=p.accent,
+                fg=p.fg_primary,
+            )
+            self.sb_stats_label.configure(text="")
+            self.sb_err_badge.update_appearance(
+                text="ERR 0", parent_bg=surf, fill=surf, border=p.border, fg=p.fg_muted
+            )
+            self.sb_warn_badge.update_appearance(
+                text="WARN 0", parent_bg=surf, fill=surf, border=p.border, fg=p.fg_muted
+            )
+            self.live_badge.update_appearance(
+                text="● IDLE", parent_bg=surf, fill=surf, border=p.border, fg=p.fg_muted
+            )
             if self._status_flash_job is None:
-                self.info_bar.configure(
-                    text="Select a log file to view...",
-                    bg=self.palette.bg_surface,
-                    fg=self.palette.fg_muted,
+                self._set_info_bar_text(
+                    "Select a log file to view...",
+                    bg=surf,
+                    fg=p.fg_muted,
                 )
             return
 
         self.follow_var.set(tab.follow_tail)
         enc_label = tab.encoding.upper()
         self.encoding_var.set(enc_label)
-        self.sb_enc_btn.configure(text=enc_label)
+        self.sb_enc_btn.update_appearance(
+            text=enc_label,
+            parent_bg=surf,
+            fill=surf,
+            fill_hover=elev,
+            border=p.border,
+            border_hover=p.accent,
+            fg=p.fg_primary,
+        )
 
         err_cnt = getattr(tab, "error_count", 0)
         warn_cnt = getattr(tab, "warn_count", 0)
-        self.sb_err_badge.configure(
-            text=f"ERR {err_cnt}",
-            fg=self.palette.status_error if err_cnt > 0 else self.palette.fg_muted,
-        )
-        self.sb_warn_badge.configure(
-            text=f"WARN {warn_cnt}",
-            fg=self.palette.status_changed if warn_cnt > 0 else self.palette.fg_muted,
-        )
-
-        if tab.paused:
-            self.live_badge.configure(text="⏸ PAUSED", fg=self.palette.status_changed)
+        if err_cnt > 0:
+            self.sb_err_badge.update_appearance(
+                text=f"ERR {err_cnt}",
+                parent_bg=surf,
+                fill=p.status_error_bg,
+                fill_hover=self._blend_hex(p.status_error, p.status_error_bg, 0.2),
+                border=self._blend_hex(p.status_error, surf, 0.45),
+                border_hover=p.status_error,
+                fg=p.status_error_fg,
+            )
         else:
-            self.live_badge.configure(text="● LIVE", fg=self.palette.status_unchanged)
+            self.sb_err_badge.update_appearance(
+                text="ERR 0", parent_bg=surf, fill=surf, border=p.border, fg=p.fg_muted
+            )
+        if warn_cnt > 0:
+            self.sb_warn_badge.update_appearance(
+                text=f"WARN {warn_cnt}",
+                parent_bg=surf,
+                fill=p.hl_warn_bg,
+                fill_hover=self._blend_hex(p.status_changed, p.hl_warn_bg, 0.2),
+                border=self._blend_hex(p.status_changed, surf, 0.45),
+                border_hover=p.status_changed,
+                fg=p.hl_warn_fg,
+            )
+        else:
+            self.sb_warn_badge.update_appearance(
+                text="WARN 0", parent_bg=surf, fill=surf, border=p.border, fg=p.fg_muted
+            )
+
+        if tab.paused or not tab.follow_tail:
+            self.live_badge.update_appearance(
+                text="⏸ PAUSED",
+                parent_bg=surf,
+                fill=self._blend_hex(p.status_changed, surf, 0.14),
+                border=self._blend_hex(p.status_changed, surf, 0.45),
+                border_hover=p.status_changed,
+                fg=p.status_changed,
+            )
+        else:
+            self.live_badge.update_appearance(
+                text="● LIVE",
+                parent_bg=surf,
+                fill=self._blend_hex(p.status_unchanged, surf, 0.14),
+                border=self._blend_hex(p.status_unchanged, surf, 0.45),
+                border_hover=p.status_unchanged,
+                fg=p.status_unchanged,
+            )
+
+        size_kb = tab.file_size / 1024.0
+        size_txt = f"{size_kb:.1f} KB" if tab.file_size >= 1024 else f"{tab.file_size} B"
+        self.sb_stats_label.configure(text=f"{tab.line_count:,} lines · {size_txt}")
 
         if self._status_flash_job is not None:
             return
 
         if tab.status == FileStatus.ERROR:
-            self.info_bar.configure(
-                text=f"{tab.file_path}  (ERROR: {tab.last_error})",
-                bg=self.palette.status_error_bg,
-                fg=self.palette.status_error_fg,
+            self._set_info_bar_text(
+                f"{tab.file_path}  (ERROR: {tab.last_error})",
+                bg=p.status_error_bg,
+                fg=p.status_error_fg,
             )
         else:
-            info_text = f"{tab.file_path}  —  {tab.line_count} lines, {tab.file_size:,} B"
+            info_text = tab.file_path
             if tab.is_filtered:
                 info_text += f"  [Filtered: {tab.visible_line_count}/{tab.total_line_count}]"
-            self.info_bar.configure(
-                text=info_text,
-                bg=self.palette.bg_surface,
-                fg=self.palette.fg_primary,
+            self._set_info_bar_text(
+                info_text,
+                bg=surf,
+                fg=p.fg_primary,
             )
 
     def _toggle_wrap(self) -> None:
@@ -2698,6 +3119,8 @@ class MainWindow:
         self.prefs.active_highlight_preset = preset_name
         self.prefs.highlight_rules = copy.deepcopy(self.prefs.highlight_presets[preset_name])
         self.active_highlight_preset_var.set(preset_name)
+        if hasattr(self, "preset_btn"):
+            self.preset_btn.update_appearance(text=f"{preset_name}  ▾")
         self.highlighter.set_rules(self.prefs.highlight_rules)
         for tab in self.tabs:
             tab.rehighlight_all()
@@ -2713,8 +3136,8 @@ class MainWindow:
             self.prefs.highlight_presets = new_presets
             self.prefs.active_highlight_preset = new_active
             self.active_highlight_preset_var.set(new_active)
-            if hasattr(self, "preset_combo"):
-                self.preset_combo.configure(values=list(new_presets.keys()))
+            if hasattr(self, "preset_btn"):
+                self.preset_btn.update_appearance(text=f"{new_active}  ▾")
 
         HighlightingDialog(
             self.root,
@@ -2750,22 +3173,13 @@ class MainWindow:
         self._sync_menubar_visibility()
         self._apply_info_bar_chrome()
         self._toolbar_sep.configure(bg=self.palette.border)
+        for sep in getattr(self, "_toolbar_seps", []):
+            sep.configure(bg=self.palette.border)
         self._status_sep.configure(bg=self.palette.border)
         self.status_bar.configure(bg=self.palette.bg_surface)
-        for w in (
-            self.live_badge,
-            self.sb_err_badge,
-            self.sb_warn_badge,
-            self.sb_wrap_btn,
-            self.sb_line_btn,
-            self.sb_enc_btn,
-            self.sb_theme_btn,
-        ):
-            w.configure(bg=self.palette.bg_surface)
-        self.sb_theme_btn.configure(fg=self.palette.fg_muted)
-        self.sb_enc_btn.configure(fg=self.palette.fg_muted)
-        if hasattr(self, "preset_combo"):
-            self.preset_combo.configure(values=list(self.prefs.highlight_presets.keys()))
+        self.sb_stats_label.configure(bg=self.palette.bg_surface, fg=self.palette.fg_muted)
+        if hasattr(self, "preset_btn"):
+            self.preset_btn.update_appearance(text=f"{self.prefs.active_highlight_preset}  ▾")
         self._apply_toolbar_icons()
         self.empty_frame.configure(bg=self.palette.bg_empty)
         self.update_banner.configure(bg=self.palette.banner_bg)

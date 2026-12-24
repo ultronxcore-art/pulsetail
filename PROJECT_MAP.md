@@ -20,7 +20,8 @@
 - `pulsetail/tailer.py` — `LogFileReader` for incremental byte-offset tailing, rotation detection, and encoding decoding.
 - `pulsetail/updater.py` — GitHub Releases update checker and version comparison utilities.
 - `pulsetail/ui/dialogs.py` — Modal dialogs (`HighlightingDialog`, `OptionsDialog`, `CliUsageDialog`, `AboutDialog`, `UpdateDialog`, `UpdateStatusDialog`).
-- `pulsetail/ui/icons.py` — Lightweight palette-adaptive 16×16 vector icons rendered via `tk.PhotoImage` (no external dependencies).
+- `pulsetail/ui/icons.py` — Pure-Python anti-aliased RGBA PNG vector icon engine and rounded-rectangle generator (zero external dependencies).
+- `pulsetail/ui/rounded.py` — `RoundedButton` Canvas-backed true anti-aliased rounded button/pill widget for Tkinter.
 - `pulsetail/ui/log_view.py` — `LogViewerTab` widget with log tailing, severity counting, gutter, highlighting, search/filter, split Sync/Swap header, line buffer cap, and text context menu.
 - `pulsetail/ui/main_window.py` — `MainWindow` managing custom/native menus, toolbar, interactive bottom status bar, tabs with severity badges and `+` button, empty state with recents, polling, and update banner.
 - `pulsetail/ui/search_bar.py` — Inline `SearchBar` widget with pill toggle buttons and icons for case-sensitive, regex, and filter modes.

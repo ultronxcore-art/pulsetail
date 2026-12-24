@@ -14,7 +14,13 @@ from ..search import SearchMatcher, SearchQuery, compile_search_matcher
 from ..tailer import LogFileReader
 from .icons import get_icon
 from .search_bar import SearchBar
-from .theme import ThemePalette, ThemedMenuPopup, apply_menu_theme, resolve_highlight_colors
+from .theme import (
+    ThemePalette,
+    ThemedMenuPopup,
+    apply_menu_theme,
+    attach_tooltip,
+    resolve_highlight_colors,
+)
 from .win_clipboard import copy_file_to_clipboard
 
 
@@ -105,30 +111,34 @@ class LogViewerTab(ttk.Frame):
             style="Tool.TButton",
             command=self._on_close_split_click,
         )
-        self._pane_close_btn.pack(side=tk.RIGHT, padx=(4, 0))
+        self._pane_close_btn.pack(side=tk.RIGHT, padx=(3, 0))
+        attach_tooltip(self._pane_close_btn, "Close Split View")
         self._pane_switch_btn = ttk.Button(
             self._pane_header_row,
-            text="Select Logs...",
+            text="Logs...",
             style="Tool.TButton",
             command=self._on_change_split_click,
         )
-        self._pane_switch_btn.pack(side=tk.RIGHT, padx=(4, 0))
+        self._pane_switch_btn.pack(side=tk.RIGHT, padx=(3, 0))
+        attach_tooltip(self._pane_switch_btn, "Choose logs for Split View")
         self._pane_swap_btn = ttk.Button(
             self._pane_header_row,
-            text="Swap",
+            text=" Swap",
             style="Tool.TButton",
             compound=tk.LEFT,
             command=self._on_swap_split_click,
         )
-        self._pane_swap_btn.pack(side=tk.RIGHT, padx=(4, 0))
+        self._pane_swap_btn.pack(side=tk.RIGHT, padx=(3, 0))
+        attach_tooltip(self._pane_swap_btn, "Swap split panes")
         self._pane_sync_btn = ttk.Button(
             self._pane_header_row,
-            text="Sync",
+            text=" Sync",
             style="Pill.TButton",
             compound=tk.LEFT,
             command=self._on_toggle_sync_click,
         )
         self._pane_sync_btn.pack(side=tk.RIGHT)
+        attach_tooltip(self._pane_sync_btn, "Toggle synchronized scrolling")
         self._pane_header.grid_remove()
         self._pane_focused: Optional[bool] = None
 
@@ -216,15 +226,11 @@ class LogViewerTab(ttk.Frame):
         """Update the visual state of the Sync scroll button in split header."""
         self._sync_scroll_enabled = enabled
         self._pane_sync_btn.configure(style="PillActive.TButton" if enabled else "Pill.TButton")
-        fg = (
-            self.palette.selection_fg
-            if enabled and self.palette.name != "light"
-            else (self.palette.accent if enabled else self.palette.fg_muted)
-        )
-        sync_img = get_icon(self, "sync", fg)
+        fg = self.palette.accent_fg if enabled else self.palette.fg_muted
+        sync_img = get_icon(self, "sync", fg, size=13)
         if sync_img is not None:
             self._pane_sync_btn.configure(image=sync_img)
-        swap_img = get_icon(self, "swap", self.palette.fg_primary)
+        swap_img = get_icon(self, "swap", self.palette.fg_primary, size=13)
         if swap_img is not None:
             self._pane_swap_btn.configure(image=swap_img)
 
@@ -654,18 +660,24 @@ class LogViewerTab(ttk.Frame):
         self._highlight_line_range(start_line, end_line)
 
     def _highlight_line_range(self, start_line: int, end_line: int) -> None:
+        rules = self.highlighter.rules
+        if not rules:
+            return
+        rule_id_to_idx = {id(rule): idx for idx, rule in enumerate(rules)}
+        num_rules = len(rules)
         for line_no in range(start_line, end_line + 1):
             line_start = f"{line_no}.0"
             line_next = f"{line_no + 1}.0"
-            for idx in range(len(self.highlighter.rules)):
+            for idx in range(num_rules):
                 self.text.tag_remove(f"hl_{idx}", line_start, line_next)
             if self.text.compare(line_start, ">=", "end-1c"):
                 continue
             line_text = self.text.get(line_start, f"{line_no}.end")
             matched = self.highlighter.match_line(line_text)
             if matched is not None:
-                rule_idx = self.highlighter.rules.index(matched)
-                self.text.tag_add(f"hl_{rule_idx}", line_start, line_next)
+                rule_idx = rule_id_to_idx.get(id(matched))
+                if rule_idx is not None:
+                    self.text.tag_add(f"hl_{rule_idx}", line_start, line_next)
 
     def rehighlight_all(self) -> None:
         self._configure_highlight_tags()

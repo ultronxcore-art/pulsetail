@@ -1720,7 +1720,7 @@ class TestThemeSystem(unittest.TestCase):
                 self.assertEqual(app.palette, CATPPUCCIN_MOCHA_THEME)
                 self.assertEqual(root.cget("menu"), "")
                 self.assertEqual(app.custom_menubar.winfo_manager(), "pack")
-                self.assertEqual(app.follow_chk.cget("style"), "Surface.TCheckbutton")
+                self.assertIn(app.follow_tool_btn.cget("style"), ("PillActive.TButton", "Tool.TButton"))
                 self.assertEqual(app.update_banner.cget("bg"), CATPPUCCIN_MOCHA_THEME.banner_bg)
 
                 for btn in app._menu_buttons:
@@ -1979,10 +1979,9 @@ class TestTabGroupsAndQuickSwitcher(unittest.TestCase):
 
                 # All pill is present and drag-drop onto a group pill reassigns the tab
                 group_labels = [
-                    w.cget("text")
+                    pill.cget("text")
                     for pill in app.group_strip.winfo_children()
-                    for w in pill.winfo_children()
-                    if hasattr(w, "cget") and "text" in w.keys()
+                    if hasattr(pill, "cget") and "text" in pill.keys()
                 ]
                 self.assertTrue(any(lbl.startswith("All (") for lbl in group_labels))
 
@@ -2018,11 +2017,27 @@ class TestModernClassicPro(unittest.TestCase):
                 self.assertEqual(app.sb_warn_badge.cget("text"), "WARN 1")
                 self.assertEqual(app.live_badge.cget("text"), "● LIVE")
 
-                # Pause toggles LIVE/PAUSED badge & button text
+                # Pause toggles LIVE/PAUSED badge (toolbar keeps only Follow)
                 app._toggle_pause()
                 self.assertTrue(tab.paused)
                 self.assertEqual(app.live_badge.cget("text"), "⏸ PAUSED")
-                self.assertEqual(app.pause_tool_btn.cget("text"), "Resume")
+                self.assertFalse(hasattr(app, "pause_tool_btn"))
+                self.assertFalse(hasattr(app, "enc_combo"))
+
+                # Middle truncation keeps full path in _info_bar_full_text
+                short = app._truncate_middle("C:\\very\\long\\path\\to\\server\\application.log", 24)
+                self.assertIn("…", short)
+                self.assertLessEqual(len(short), 24)
+                self.assertTrue(short.endswith(".log"))
+
+                # No duplicate text on icon-only line-number button
+                self.assertEqual(app.sb_line_btn.cget("text"), "")
+
+                # Hover contrast stays readable after switching Dark -> Light
+                app._select_theme("tokyo_night")
+                app._select_theme("light")
+                self.assertEqual(app.sb_enc_btn._fg_hover.lower(), "#111827")
+                self.assertEqual(app.sb_theme_btn._fg_hover.lower(), "#111827")
 
                 # Toggle wrap, line numbers, encoding cycle, and severity filter
                 app._toggle_wrap()
