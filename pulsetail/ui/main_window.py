@@ -645,6 +645,7 @@ class MainWindow:
             on_copy=self._show_transient_status,
         )
         tab.on_focus = lambda t=tab: self._on_tab_focused(t)
+        tab.on_change_split = self._open_split_dialog
         resolved_encoding = (
             encoding
             if encoding is not None
@@ -718,11 +719,17 @@ class MainWindow:
         if self.split_mode != "none":
             self.set_split_mode("none")
             return
+        self._open_split_dialog()
+
+    def _open_split_dialog(self, primary_index: Optional[int] = None) -> None:
         if len(self.tabs) < 2:
             self._show_transient_status("Open at least 2 files to use Split View.")
             return
         labels = [f"{i + 1}. {os.path.basename(t.file_path)}" for i, t in enumerate(self.tabs)]
-        primary = self.active_index if 0 <= self.active_index < len(self.tabs) else 0
+        if primary_index is not None and 0 <= primary_index < len(self.tabs):
+            primary = primary_index
+        else:
+            primary = self.active_index if 0 <= self.active_index < len(self.tabs) else 0
         secondary = (primary + 1) % len(self.tabs)
         SplitViewDialog(
             self.root,
@@ -1857,8 +1864,8 @@ class MainWindow:
         if self.palette.name == "light":
             apply_menu_theme(group_menu, self.palette)
         menu.add_command(
-            label="Open in Split View",
-            command=lambda: self.set_split_mode("horizontal", secondary_index=index),
+            label="Open in Split View...",
+            command=lambda: self._open_split_dialog(primary_index=index),
             state=tk.NORMAL if len(self.tabs) >= 2 else tk.DISABLED,
         )
         menu.add_separator()

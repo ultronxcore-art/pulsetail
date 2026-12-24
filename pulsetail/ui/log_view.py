@@ -30,6 +30,7 @@ class LogViewerTab(ttk.Frame):
         on_state_change: Optional[Callable[[], None]] = None,
         on_copy: Optional[Callable[[str], None]] = None,
         on_focus: Optional[Callable[[], None]] = None,
+        on_change_split: Optional[Callable[[], None]] = None,
     ) -> None:
         super().__init__(parent)
         self.file_path = os.path.abspath(file_path)
@@ -39,6 +40,7 @@ class LogViewerTab(ttk.Frame):
         self.on_state_change = on_state_change
         self.on_copy = on_copy
         self.on_focus = on_focus
+        self.on_change_split = on_change_split
 
         self.encoding = "utf-8"
         self.reader = LogFileReader(self.file_path, encoding=self.encoding)
@@ -67,7 +69,32 @@ class LogViewerTab(ttk.Frame):
 
     def _build_ui(self) -> None:
         self.columnconfigure(1, weight=1)
-        self.rowconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
+
+        self._pane_header = tk.Frame(self, bd=0, highlightthickness=0)
+        self._pane_header.grid(row=0, column=0, columnspan=3, sticky="ew")
+        self._pane_focus_bar = tk.Frame(self._pane_header, height=2, bd=0, highlightthickness=0)
+        self._pane_focus_bar.pack(side=tk.TOP, fill=tk.X)
+        self._pane_header_row = tk.Frame(self._pane_header, bd=0, highlightthickness=0)
+        self._pane_header_row.pack(side=tk.TOP, fill=tk.X, padx=8, pady=3)
+        self._pane_title_label = tk.Label(
+            self._pane_header_row,
+            text=os.path.basename(self.file_path),
+            anchor="w",
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        )
+        self._pane_title_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._pane_title_label.bind("<Button-1>", self._on_pane_click)
+        self._pane_switch_btn = ttk.Button(
+            self._pane_header_row,
+            text="Select Logs...",
+            style="Tool.TButton",
+            command=self._on_change_split_click,
+        )
+        self._pane_switch_btn.pack(side=tk.RIGHT)
+        self._pane_header.grid_remove()
+        self._pane_focused: Optional[bool] = None
 
         self.gutter = tk.Text(
             self,
@@ -80,7 +107,7 @@ class LogViewerTab(ttk.Frame):
             wrap=tk.NONE,
             cursor="arrow",
         )
-        self.gutter.grid(row=0, column=0, sticky="ns")
+        self.gutter.grid(row=1, column=0, sticky="ns")
 
         self.text = tk.Text(
             self,
@@ -91,13 +118,13 @@ class LogViewerTab(ttk.Frame):
             undo=False,
             exportselection=True,
         )
-        self.text.grid(row=0, column=1, sticky="nsew")
+        self.text.grid(row=1, column=1, sticky="nsew")
 
         self.v_scroll = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self._on_vscroll)
-        self.v_scroll.grid(row=0, column=2, sticky="ns")
+        self.v_scroll.grid(row=1, column=2, sticky="ns")
 
         self.h_scroll = ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self.text.xview)
-        self.h_scroll.grid(row=1, column=0, columnspan=2, sticky="ew")
+        self.h_scroll.grid(row=2, column=0, columnspan=2, sticky="ew")
 
         self.search_bar = SearchBar(
             self,
@@ -107,7 +134,7 @@ class LogViewerTab(ttk.Frame):
             on_close=self.close_search_bar,
             palette=self.palette,
         )
-        self.search_bar.grid(row=2, column=0, columnspan=3, sticky="ew")
+        self.search_bar.grid(row=3, column=0, columnspan=3, sticky="ew")
         self.search_bar.grid_remove()
 
         self.text.configure(
@@ -129,23 +156,33 @@ class LogViewerTab(ttk.Frame):
         self.text.bind("<Button-4>", self._on_user_scroll)
         self.text.bind("<Button-5>", self._on_user_scroll)
 
-        self._pane_focus_bar = tk.Frame(self, height=2, bd=0, highlightthickness=0)
-        self._pane_focused: Optional[bool] = None
-
     def _on_pane_click(self, _event: tk.Event) -> None:
         if self.on_focus is not None:
             self.on_focus()
 
+    def _on_change_split_click(self) -> None:
+        if self.on_change_split is not None:
+            self.on_change_split()
+
     def set_pane_focus(self, focused: Optional[bool]) -> None:
-        """Show or hide the split-pane focus indicator bar."""
+        """Show or hide the split-pane header and focus indicator bar."""
         self._pane_focused = focused
         if focused is None:
-            self._pane_focus_bar.place_forget()
+            self._pane_header.grid_remove()
             return
-        color = self.palette.accent if focused else self.palette.border
-        self._pane_focus_bar.configure(bg=color)
-        self._pane_focus_bar.place(relx=0, rely=0, relwidth=1, height=2)
-        self._pane_focus_bar.lift()
+        accent = self.palette.accent if focused else self.palette.border
+        bg = self.palette.bg_elevated if focused else self.palette.bg_surface
+        fg = self.palette.fg_primary if focused else self.palette.fg_muted
+        name = os.path.basename(self.file_path)
+        self._pane_focus_bar.configure(bg=accent)
+        self._pane_header.configure(bg=bg)
+        self._pane_header_row.configure(bg=bg)
+        self._pane_title_label.configure(
+            text=f"● {name}" if focused else name,
+            bg=bg,
+            fg=fg,
+        )
+        self._pane_header.grid()
 
     def _on_key_press(self, event: tk.Event) -> Optional[str]:
         # Allow copy/select/search/clear/tab shortcuts, F3/F5, and navigation keys; block edits.
@@ -255,6 +292,8 @@ class LogViewerTab(ttk.Frame):
         self._configure_highlight_tags()
         self._configure_search_tags()
         self.search_bar.apply_palette(palette)
+        if self._pane_focused is not None:
+            self.set_pane_focus(self._pane_focused)
         self.rehighlight_all()
         self._enforce_max_lines()
 
