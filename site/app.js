@@ -5,7 +5,7 @@
   const REPO_NAME = "pulsetail";
   const RELEASES_API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
   const RELEASES_FALLBACK_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
-  const DEFAULT_VERSION = "v1.0.6";
+  const DEFAULT_VERSION = "v1.0.9";
 
   // Exact ThemePalette values from pulsetail/ui/theme.py
   const THEMES = {
