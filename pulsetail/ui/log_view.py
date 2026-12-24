@@ -29,6 +29,7 @@ class LogViewerTab(ttk.Frame):
         palette: ThemePalette,
         on_state_change: Optional[Callable[[], None]] = None,
         on_copy: Optional[Callable[[str], None]] = None,
+        on_focus: Optional[Callable[[], None]] = None,
     ) -> None:
         super().__init__(parent)
         self.file_path = os.path.abspath(file_path)
@@ -37,6 +38,7 @@ class LogViewerTab(ttk.Frame):
         self.palette = palette
         self.on_state_change = on_state_change
         self.on_copy = on_copy
+        self.on_focus = on_focus
 
         self.encoding = "utf-8"
         self.reader = LogFileReader(self.file_path, encoding=self.encoding)
@@ -120,10 +122,30 @@ class LogViewerTab(ttk.Frame):
         self.text.bind("<Control-c>", self._on_ctrl_c)
         self.text.bind("<Control-C>", self._on_ctrl_c)
         self.text.bind("<<Selection>>", self._on_selection_change)
+        self.text.bind("<Button-1>", self._on_pane_click, add="+")
+        self.gutter.bind("<Button-1>", self._on_pane_click, add="+")
         self.text.bind("<Button-3>", self._show_context_menu)
         self.text.bind("<MouseWheel>", self._on_user_scroll)
         self.text.bind("<Button-4>", self._on_user_scroll)
         self.text.bind("<Button-5>", self._on_user_scroll)
+
+        self._pane_focus_bar = tk.Frame(self, height=2, bd=0, highlightthickness=0)
+        self._pane_focused: Optional[bool] = None
+
+    def _on_pane_click(self, _event: tk.Event) -> None:
+        if self.on_focus is not None:
+            self.on_focus()
+
+    def set_pane_focus(self, focused: Optional[bool]) -> None:
+        """Show or hide the split-pane focus indicator bar."""
+        self._pane_focused = focused
+        if focused is None:
+            self._pane_focus_bar.place_forget()
+            return
+        color = self.palette.accent if focused else self.palette.border
+        self._pane_focus_bar.configure(bg=color)
+        self._pane_focus_bar.place(relx=0, rely=0, relwidth=1, height=2)
+        self._pane_focus_bar.lift()
 
     def _on_key_press(self, event: tk.Event) -> Optional[str]:
         # Allow copy/select/search/clear/tab shortcuts, F3/F5, and navigation keys; block edits.

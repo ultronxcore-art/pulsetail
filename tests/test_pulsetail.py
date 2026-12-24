@@ -25,7 +25,7 @@ from pulsetail.models import (
 from pulsetail.preferences import PreferencesManager
 from pulsetail.search import SearchQuery, compile_search_matcher
 from pulsetail.tailer import LogFileReader
-from pulsetail.ui.dialogs import HighlightingDialog, OptionsDialog
+from pulsetail.ui.dialogs import HighlightingDialog, SplitViewDialog, OptionsDialog
 from pulsetail.ui.log_view import LogViewerTab
 from pulsetail.ui.main_window import MainWindow
 from pulsetail.ui.search_bar import SearchBar
@@ -236,6 +236,31 @@ class TestPreferencesAndCli(unittest.TestCase):
             fallback = PreferencesManager.load_from_file(cfg)
             self.assertEqual(fallback.open_file_encodings, {})
 
+    def test_highlight_presets_roundtrip_and_legacy_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = os.path.join(tmp, "prefs.json")
+            prefs = AppPreferences()
+            prefs.highlight_presets["Custom"] = [HighlightRule(pattern="CUSTOM_ERR", use_regex=True)]
+            prefs.active_highlight_preset = "Custom"
+            prefs.highlight_rules = list(prefs.highlight_presets["Custom"])
+            PreferencesManager.save_to_file(prefs, cfg)
+
+            loaded = PreferencesManager.load_from_file(cfg)
+            self.assertEqual(loaded.active_highlight_preset, "Custom")
+            self.assertIn("Custom", loaded.highlight_presets)
+            self.assertEqual(loaded.highlight_presets["Custom"][0].pattern, "CUSTOM_ERR")
+            self.assertTrue(loaded.highlight_presets["Custom"][0].use_regex)
+
+            # Legacy config without highlight_presets preserves custom highlight_rules in Default
+            with open(cfg, "w", encoding="utf-8") as handle:
+                handle.write(
+                    '{"config_version": 3, "highlight_rules": [{"pattern": "LEGACY_WARN"}]}'
+                )
+            legacy = PreferencesManager.load_from_file(cfg)
+            self.assertEqual(legacy.active_highlight_preset, "Default")
+            self.assertEqual(legacy.highlight_presets["Default"][0].pattern, "LEGACY_WARN")
+            self.assertIn("Web / IIS", legacy.highlight_presets)
+
     def test_cli_parsing(self) -> None:
         opts = parse_args(
             [
@@ -356,6 +381,99 @@ class TestMainWindowSmoke(unittest.TestCase):
             app._dismiss_update_banner()
             self.assertFalse(bool(app.update_banner.winfo_manager()))
             app._on_close_app()
+
+    def test_split_view_horizontal_vertical_focus_swap_and_close(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "cfg.json")
+            log1 = os.path.join(tmp, "one.log")
+            log2 = os.path.join(tmp, "two.log")
+            log3 = os.path.join(tmp, "three.log")
+            for p in (log1, log2, log3):
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(f"INFO {os.path.basename(p)}\n")
+
+            root = tk.Tk()
+            root.withdraw()
+            app = MainWindow(root, parse_args(["--config", cfg_path, log1]))
+
+            # Fewer than 2 tabs cannot enter split mode
+            app.set_split_mode("horizontal")
+            self.assertEqual(app.split_mode, "none")
+
+            app.open_file(log2, activate=False)
+            app.open_file(log3, activate=False)
+
+            app.set_split_mode("horizontal")
+            self.assertEqual(app.split_mode, "horizontal")
+            self.assertEqual(app.split_indices, [0, 1])
+            self.assertEqual(app.focused_pane, 0)
+            self.assertEqual(len(app.split_paned.panes()), 2)
+
+            # Focus second pane by clicking it
+            app._on_tab_focused(app.tabs[1])
+            self.assertEqual(app.focused_pane, 1)
+            self.assertEqual(app.active_index, 1)
+
+            # Selecting tab 2 (outside the split pair) shows tab 2 full-width while preserving the pair
+            app.select_tab(2)
+            self.assertEqual(app.split_mode, "horizontal")
+            self.assertEqual(app.active_index, 2)
+            self.assertEqual(len(app.split_paned.panes()), 0)
+
+            # Switching back to tab 0 restores the split view
+            app.select_tab(0)
+            self.assertEqual(len(app.split_paned.panes()), 2)
+
+            # Opening split with non-adjacent tab (0 and 2) moves tab 2 next to tab 0
+            app.set_split_mode("none")
+            app.set_split_mode("horizontal", primary_index=0, secondary_index=2)
+            self.assertEqual(app.split_indices, [0, 1])
+
+            # Switch to vertical split and swap panes
+            app.set_split_mode("vertical")
+            self.assertEqual(app.split_mode, "vertical")
+            self.assertEqual(str(app.split_paned.cget("orient")), "vertical")
+            app.swap_split_panes()
+            self.assertEqual(app.split_indices, [1, 0])
+            self.assertEqual(app.focused_pane, 1)
+            self.assertEqual(app.active_index, 0)
+
+            # Closing down to 1 tab exits split mode cleanly
+            app.close_tab(2)
+            self.assertEqual(app.split_mode, "vertical")
+            app.close_tab(1)
+            self.assertEqual(app.split_mode, "none")
+            self.assertEqual(len(app.split_paned.panes()), 0)
+            app._on_close_app()
+
+    def test_split_view_dialog_validation_and_apply(self) -> None:
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(lambda: root.destroy() if root.winfo_exists() else None)
+
+        applied: list[tuple[int, int, str]] = []
+        dlg = SplitViewDialog(
+            root,
+            ["1. web.log", "2. sql.log", "3. py.log"],
+            0,
+            1,
+            get_palette("light"),
+            lambda p, s, m: applied.append((p, s, m)),
+        )
+        self.addCleanup(lambda: dlg.destroy() if dlg.winfo_exists() else None)
+
+        # Selecting the same tab in both panes is blocked
+        dlg.pane2_combo.current(0)
+        with mock.patch("pulsetail.ui.dialogs.messagebox.showwarning") as mock_warn:
+            dlg._apply()
+            mock_warn.assert_called_once()
+        self.assertEqual(applied, [])
+
+        # Selecting two distinct tabs applies layout
+        dlg.pane2_combo.current(2)
+        dlg.mode_var.set("vertical")
+        dlg._apply()
+        self.assertEqual(applied, [(0, 2, "vertical")])
 
     def test_search_and_filter_shortcuts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -525,6 +643,7 @@ class TestMainWindowSmoke(unittest.TestCase):
                     "Move Left",
                     "Move Right",
                     "Assign Group",
+                    "Open in Split View",
                     "Close",
                     "Close Others",
                     "Close All",
@@ -721,6 +840,63 @@ class TestHighlightingDialog(unittest.TestCase):
         self.assertEqual(len(applied), 1)
         self.assertTrue(applied[0][0].use_regex)
         self.assertEqual(applied[0][0].pattern, r"ERROR_\d+")
+
+    def test_presets_switch_save_as_rename_and_delete(self) -> None:
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(lambda: root.destroy() if root.winfo_exists() else None)
+
+        presets = {
+            "Default": [HighlightRule(pattern="ERROR")],
+            "SQL": [HighlightRule(pattern="DEADLOCK")],
+        }
+        applied_presets: list[tuple[dict[str, list[HighlightRule]], str]] = []
+        dlg = HighlightingDialog(
+            root,
+            presets["Default"],
+            get_palette("light"),
+            lambda _rules: None,
+            presets=presets,
+            active_preset="Default",
+            on_apply_presets=lambda p, a: applied_presets.append((p, a)),
+        )
+        self.addCleanup(lambda: dlg.destroy() if dlg.winfo_exists() else None)
+
+        # Switch preset to SQL
+        dlg.preset_var.set("SQL")
+        dlg._on_preset_selected(mock.Mock())
+        self.assertEqual(dlg.active_preset, "SQL")
+        self.assertEqual(dlg.rules[0].pattern, "DEADLOCK")
+
+        # New empty preset "Blank"
+        with mock.patch("pulsetail.ui.dialogs.simpledialog.askstring", return_value="Blank"):
+            dlg._new_preset()
+        self.assertEqual(dlg.active_preset, "Blank")
+        self.assertEqual(dlg.rules, [])
+
+        # Save As "MySQL" from SQL preset
+        dlg.preset_var.set("SQL")
+        dlg._on_preset_selected(mock.Mock())
+        with mock.patch("pulsetail.ui.dialogs.simpledialog.askstring", return_value="MySQL"):
+            dlg._save_preset_as()
+        self.assertEqual(dlg.active_preset, "MySQL")
+        self.assertIn("MySQL", dlg.presets)
+        self.assertEqual(dlg.rules[0].pattern, "DEADLOCK")
+
+        # Rename "MySQL" -> "Postgres"
+        with mock.patch("pulsetail.ui.dialogs.simpledialog.askstring", return_value="Postgres"):
+            dlg._rename_preset()
+        self.assertEqual(dlg.active_preset, "Postgres")
+        self.assertNotIn("MySQL", dlg.presets)
+        self.assertIn("Postgres", dlg.presets)
+
+        # Delete "Postgres" -> falls back to remaining preset
+        dlg._delete_preset()
+        self.assertNotIn("Postgres", dlg.presets)
+
+        dlg._save_and_close()
+        self.assertEqual(len(applied_presets), 1)
+        self.assertIn(applied_presets[0][1], applied_presets[0][0])
 
 
 class TestSearchMatcher(unittest.TestCase):
