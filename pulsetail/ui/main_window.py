@@ -32,7 +32,7 @@ from .dialogs import (
     UpdateDialog,
     UpdateStatusDialog,
 )
-from .icons import clear_icon_cache, get_icon
+from .icons import clear_icon_cache, get_icon, get_rounded_rect_image
 from .log_view import LogViewerTab
 from .rounded import RoundedButton
 from .theme import (
@@ -45,6 +45,28 @@ from .theme import (
     get_palette,
 )
 from .win_dnd import WindowsFileDropHandler
+
+
+class _TabPillCanvas(tk.Canvas):
+    """Canvas-backed tab pill exposing its logical fill/border via cget."""
+
+    def __init__(self, master: tk.Widget, pill_bg: str, pill_border: str, **kwargs: object) -> None:
+        super().__init__(master, **kwargs)
+        self._pill_bg = pill_bg
+        self._pill_border = pill_border
+        self._pill_radius = 8
+        self._pill_img: Optional[tk.PhotoImage] = None
+        self._inner: Optional[tk.Frame] = None
+
+    def cget(self, key: str):  # type: ignore[override]
+        if key in ("bg", "background"):
+            return self._pill_bg
+        if key == "highlightbackground":
+            return self._pill_border
+        return super().cget(key)
+
+    def lift(self, aboveThis=None) -> None:  # type: ignore[override]
+        tk.Misc.tkraise(self, aboveThis)
 
 
 class MainWindow:
@@ -65,7 +87,7 @@ class MainWindow:
         self.focused_pane: int = 0
         self.split_sync_scroll: bool = False
         self._syncing_scroll: bool = False
-        self._theme_menu: Optional[tk.Menu] = None
+        self._quick_theme_menu: Optional[tk.Menu] = None
         self._tab_pills: List[tk.Frame] = []
         self._visible_tab_indices: List[int] = []
         self._tab_pill_widgets: List[Tuple[tk.Frame, tk.Label, tk.Label, tk.Label]] = []
@@ -244,7 +266,7 @@ class MainWindow:
             command=self._toggle_follow_tail,
         )
         enc_menu = tk.Menu(view_menu, tearoff=0)
-        self.encoding_var = tk.StringVar(value="utf-8")
+        self.encoding_var = tk.StringVar(value="UTF-8")
         enc_menu.add_radiobutton(
             label="UTF-8",
             variable=self.encoding_var,
@@ -391,47 +413,33 @@ class MainWindow:
             )
             btn.bind(
                 "<Leave>",
-                lambda _e, w=btn: w.configure(bg=self.palette.bg_root),
+                lambda _e, w=btn: w.configure(
+                    bg=self.palette.bg_elevated
+                    if self._active_popup_owner is w
+                    else self.palette.bg_root
+                ),
             )
             self._menu_buttons.append(btn)
-        self._quick_switch_pill = tk.Frame(
+        self._quick_switch_pill = RoundedButton(
             row,
-            bg=self.palette.bg_surface,
-            highlightthickness=1,
-            highlightbackground=self.palette.border,
-            padx=8,
-            pady=2,
-            cursor="hand2",
+            text="Quick Switch  Ctrl+P",
+            icon_name="search",
+            icon_size=13,
+            height=22,
+            pad_x=9,
+            radius=7,
+            parent_bg=self.palette.bg_root,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_muted,
+            fg_hover=self.palette.fg_primary,
+            font_spec=("Segoe UI", 8),
+            command=self._open_quick_tab_switcher,
         )
         self._quick_switch_pill.pack(side=tk.RIGHT, padx=(4, 8), pady=3)
-        self._quick_switch_lbl = tk.Label(
-            self._quick_switch_pill,
-            text="Quick Switch  Ctrl+P",
-            font=("Segoe UI", 8),
-            compound=tk.LEFT,
-            bg=self.palette.bg_surface,
-            fg=self.palette.fg_muted,
-            cursor="hand2",
-        )
-        self._quick_switch_lbl.pack()
         attach_tooltip(self._quick_switch_pill, "Quick Switch Tab (Ctrl+P)")
-        attach_tooltip(self._quick_switch_lbl, "Quick Switch Tab (Ctrl+P)")
-        for qw in (self._quick_switch_pill, self._quick_switch_lbl):
-            qw.bind("<Button-1>", lambda _e: self._open_quick_tab_switcher())
-            qw.bind(
-                "<Enter>",
-                lambda _e: (
-                    self._quick_switch_pill.configure(highlightbackground=self.palette.accent),
-                    self._quick_switch_lbl.configure(fg=self.palette.fg_primary),
-                ),
-            )
-            qw.bind(
-                "<Leave>",
-                lambda _e: (
-                    self._quick_switch_pill.configure(highlightbackground=self.palette.border),
-                    self._quick_switch_lbl.configure(fg=self.palette.fg_muted),
-                ),
-            )
         self._style_custom_menubar()
 
     @property
@@ -479,16 +487,16 @@ class MainWindow:
                 fg=self.palette.fg_primary,
             )
         if hasattr(self, "_quick_switch_pill"):
-            self._quick_switch_pill.configure(
-                bg=self.palette.bg_surface,
-                highlightbackground=self.palette.border,
-            )
-            qs_img = get_icon(self.root, "search", self.palette.fg_muted, size=14)
-            self._quick_switch_lbl.configure(
-                bg=self.palette.bg_surface,
+            self._quick_switch_pill.update_appearance(
+                parent_bg=self.palette.bg_root,
+                fill=self.palette.bg_surface,
+                fill_hover=self.palette.bg_elevated,
+                border=self.palette.border,
+                border_hover=self.palette.accent,
                 fg=self.palette.fg_muted,
-                text=" Quick Switch  Ctrl+P",
-                image=qs_img if qs_img is not None else "",
+                fg_hover=self.palette.fg_primary,
+                icon_color=self.palette.fg_muted,
+                icon_color_hover=self.palette.fg_primary,
             )
 
     def _sync_menubar_visibility(self) -> None:
@@ -500,12 +508,10 @@ class MainWindow:
             return
         if hasattr(self, "menu_hamburger_btn"):
             self.menu_hamburger_btn.pack_forget()
-        if self.palette.name == "light":
-            self.custom_menubar.pack_forget()
-            self.root.config(menu=self.menubar)
-        else:
-            self.root.config(menu="")
-            self.custom_menubar.pack(side=tk.TOP, fill=tk.X, before=self.toolbar)
+        self.root.config(menu="")
+        if hasattr(self, "toolbar_quick_switch_btn"):
+            self.toolbar_quick_switch_btn.pack_forget()
+        self.custom_menubar.pack(side=tk.TOP, fill=tk.X, before=self.toolbar)
 
     def _make_toolbar_sep(self) -> tk.Frame:
         sep = tk.Frame(self.toolbar, bg=self.palette.border, width=1, height=20)
@@ -702,6 +708,27 @@ class MainWindow:
         self.split_btn.pack(side=tk.LEFT)
         attach_tooltip(self.split_btn, "Split View: compare two logs side by side")
 
+        # Shown on toolbar when native menubar is active (light theme) so Quick Switch stays accessible.
+        self.toolbar_quick_switch_btn = RoundedButton(
+            self.toolbar,
+            text="Quick Switch  Ctrl+P",
+            icon_name="search",
+            icon_size=13,
+            height=24,
+            pad_x=9,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_muted,
+            fg_hover=self.palette.fg_primary,
+            font_spec=("Segoe UI", 8),
+            command=self._open_quick_tab_switcher,
+        )
+        attach_tooltip(self.toolbar_quick_switch_btn, "Quick Switch Tab (Ctrl+P)")
+
         # Optional update notification banner (shown only when an update is available)
         self.update_banner = tk.Frame(self.root, bg=self.palette.banner_bg, padx=8, pady=4)
         self.update_banner_label = tk.Label(
@@ -713,18 +740,38 @@ class MainWindow:
             anchor="w",
         )
         self.update_banner_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        ttk.Button(
+        self.update_dismiss_btn = RoundedButton(
             self.update_banner,
             text="Dismiss",
-            style="Tool.TButton",
+            height=24,
+            pad_x=9,
+            radius=7,
+            parent_bg=self.palette.banner_bg,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_primary,
+            font_spec=("Segoe UI", 8),
             command=self._dismiss_update_banner,
-        ).pack(side=tk.RIGHT, padx=(4, 0))
-        ttk.Button(
+        )
+        self.update_dismiss_btn.pack(side=tk.RIGHT, padx=(4, 0))
+        self.update_view_btn = RoundedButton(
             self.update_banner,
             text="View Update...",
-            style="Tool.TButton",
+            height=24,
+            pad_x=10,
+            radius=7,
+            parent_bg=self.palette.banner_bg,
+            fill=self.palette.accent,
+            fill_hover=self.palette.accent_hover,
+            border=self.palette.accent,
+            border_hover=self.palette.accent_hover,
+            fg=self.palette.accent_fg,
+            font_spec=("Segoe UI", 8, "bold"),
             command=self._open_update_dialog_from_banner,
-        ).pack(side=tk.RIGHT, padx=(4, 0))
+        )
+        self.update_view_btn.pack(side=tk.RIGHT, padx=(4, 0))
 
         # Bottom interactive Status Bar:
         # Pack FIXED left & ALL fixed right widgets BEFORE expanding info_bar so nothing ever clips!
@@ -755,7 +802,7 @@ class MainWindow:
         # Right-side fixed controls packed right-to-left BEFORE expanding info_bar
         self.sb_theme_btn = RoundedButton(
             self.status_bar,
-            text=self.palette.label,
+            text=f"{self.palette.label}  ▾",
             icon_name="theme",
             icon_size=13,
             height=21,
@@ -1372,6 +1419,7 @@ class MainWindow:
         self._layout_content_panes()
         self._pack_tab_strip()
         self._render_tab_strip()
+        self._sync_controls_from_active()
 
     def close_all_tabs(self) -> None:
         for tab in self.tabs:
@@ -1466,18 +1514,28 @@ class MainWindow:
         if ungrouped_count > 0 and counts:
             _make_filter_pill("__ungrouped__", f"Ungrouped ({ungrouped_count})")
 
-        add_btn = tk.Label(
+        add_btn = RoundedButton(
             self.group_strip,
-            text="+ Group",
+            text="Group",
+            icon_name="plus",
+            icon_size=11,
+            height=22,
+            pad_x=8,
+            radius=11,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
             fg=self.palette.fg_muted,
-            bg=self.palette.bg_surface,
-            font=("Segoe UI", 8),
-            padx=6,
-            pady=2,
-            cursor="hand2",
+            fg_hover=self.palette.fg_primary,
+            font_spec=("Segoe UI", 8),
+            command=lambda: self._open_new_group_dialog(
+                index=self.active_index if self.active_index >= 0 else None
+            ),
         )
-        add_btn.pack(side=tk.LEFT, padx=(4, 0), pady=(2, 0))
-        add_btn.bind("<Button-1>", lambda _e: self._open_new_group_dialog(index=self.active_index if self.active_index >= 0 else None))
+        add_btn.pack(side=tk.LEFT, padx=(4, 0), pady=(3, 2))
+        attach_tooltip(add_btn, "Create a new tab group")
 
     def _set_active_group_filter(self, group_key: str) -> None:
         self.prefs.active_tab_group = group_key
@@ -1560,14 +1618,7 @@ class MainWindow:
             label="Delete Group",
             command=lambda: self._delete_group(group_name),
         )
-        if self.palette.name == "light":
-            apply_menu_theme(menu, self.palette)
-            try:
-                menu.tk_popup(event.x_root, event.y_root)
-            finally:
-                menu.grab_release()
-        else:
-            self._menu_popup.show(menu, event.x_root, event.y_root)
+        self._menu_popup.show(menu, event.x_root, event.y_root)
 
     def _render_tab_strip(self) -> None:
         self._cancel_tab_animation()
@@ -1598,29 +1649,31 @@ class MainWindow:
             bg = self.palette.bg_elevated if (is_active or is_combined_split) else self.palette.bg_surface
             tab_border = (
                 self.palette.accent
-                if (is_active or is_combined_split) and (self.palette.name != "light" or is_combined_split)
+                if (is_active or is_combined_split)
                 else self.palette.border
             )
-            pill = tk.Frame(
+            pill = _TabPillCanvas(
                 self.tab_strip,
-                bg=bg,
-                padx=0,
-                pady=0,
-                highlightthickness=1,
-                highlightbackground=tab_border,
+                pill_bg=bg,
+                pill_border=tab_border,
+                bg=self.palette.bg_surface,
+                bd=0,
+                highlightthickness=0,
+                cursor="hand2",
             )
             pill.pack(side=tk.LEFT, padx=(3, 0), pady=(3, 3))
             self._tab_pills.append(pill)
 
             group_name = self._get_tab_group(tab)
             group_widgets: List[tk.Widget] = []
+            inner = tk.Frame(pill, bg=bg, bd=0, highlightthickness=0)
             if group_name:
                 group_color = self.prefs.tab_groups.get(group_name, self.palette.accent)
-                stripe = tk.Frame(pill, bg=group_color, height=2)
-                stripe.pack(side=tk.TOP, fill=tk.X)
+                stripe = tk.Frame(inner, bg=group_color, height=2)
+                stripe.pack(side=tk.TOP, fill=tk.X, padx=2)
                 group_widgets.append(stripe)
 
-            body = tk.Frame(pill, bg=bg, padx=6, pady=2 if not group_name else 1)
+            body = tk.Frame(inner, bg=bg, padx=2, pady=1 if group_name else 2)
             body.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
             dot_color = self._status_color(tab.status)
@@ -1679,14 +1732,24 @@ class MainWindow:
                 padx=3,
             )
             close_lbl.pack(side=tk.LEFT, padx=(4, 0))
+            inner.update_idletasks()
+            iw = inner.winfo_reqwidth()
+            ih = inner.winfo_reqheight()
+            pad_x, pad_y = 6, 3
+            pw = iw + pad_x * 2
+            ph = max(26, ih + pad_y * 2)
+            pill.configure(width=pw, height=ph)
+            pill.create_window(pw // 2, ph // 2, window=inner, anchor="center", tags="content")
+            self._draw_tab_pill_bg(pill, bg, tab_border, pw, ph)
+            pill._inner = inner  # type: ignore[attr-defined]
             self._tab_pill_widgets.append((body, dot, lbl, close_lbl))
 
-            for widget in (pill, body, dot, lbl, *badge_widgets, *group_widgets):
+            for widget in (pill, inner, body, dot, lbl, *badge_widgets, *group_widgets):
                 widget.bind("<ButtonPress-1>", lambda e, p=pill: self._on_tab_press(e, self._tab_pills.index(p)))
                 widget.bind("<B1-Motion>", self._on_tab_drag)
                 widget.bind("<ButtonRelease-1>", self._on_tab_release)
                 widget.bind("<Button-3>", lambda e, p=pill: self._show_tab_context_menu(e, self._visible_tab_indices[self._tab_pills.index(p)]))
-            for widget in (pill, body, dot, lbl, close_lbl, *badge_widgets, *group_widgets):
+            for widget in (pill, inner, body, dot, lbl, close_lbl, *badge_widgets, *group_widgets):
                 widget.bind("<Button-2>", lambda _e, p=pill: self._close_tab_by_pill(p))
                 widget.bind("<Enter>", lambda _e, p=pill: self._on_tab_enter(p))
                 widget.bind("<Leave>", lambda _e, p=pill: self._on_tab_leave(p))
@@ -1694,63 +1757,70 @@ class MainWindow:
             close_lbl.bind("<Enter>", lambda _e, c=close_lbl: self._on_close_enter(c), add="+")
             close_lbl.bind("<Leave>", lambda _e, p=pill, c=close_lbl: self._on_close_leave(p, c), add="+")
 
-        # Quick '+' button at end of tab strip with anti-aliased icon
-        plus_img = get_icon(self.root, "plus", self.palette.fg_muted, size=14)
-        plus_btn = tk.Label(
+        # Quick '+' button at end of tab strip with RoundedButton styling
+        plus_btn = RoundedButton(
             self.tab_strip,
-            text="" if plus_img is not None else "+",
-            image=plus_img if plus_img is not None else "",
-            bg=self.palette.bg_surface,
+            text="",
+            icon_name="plus",
+            icon_size=13,
+            height=24,
+            pad_x=6,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.bg_surface,
+            border_hover=self.palette.border,
             fg=self.palette.fg_muted,
-            padx=6,
-            pady=4,
-            cursor="hand2",
+            fg_hover=self.palette.fg_primary,
+            command=self._open_file_dialog,
         )
         plus_btn.pack(side=tk.LEFT, padx=(4, 2), pady=(3, 3))
         attach_tooltip(plus_btn, "Open new log tab (Ctrl+O)")
-        plus_btn.bind("<Button-1>", lambda _e: self._open_file_dialog())
-        plus_btn.bind(
-            "<Enter>",
-            lambda _e, b=plus_btn: b.configure(bg=self.palette.bg_elevated),
-        )
-        plus_btn.bind(
-            "<Leave>",
-            lambda _e, b=plus_btn: b.configure(bg=self.palette.bg_surface),
-        )
+
+    def _draw_tab_pill_bg(
+        self, pill: tk.Canvas, fill: str, border: str, w: int, h: int
+    ) -> None:
+        radius = getattr(pill, "_pill_radius", 8)
+        img = get_rounded_rect_image(pill, max(16, w), max(16, h), radius, fill, border)
+        pill._pill_img = img  # type: ignore[attr-defined]
+        pill._pill_bg = fill  # type: ignore[attr-defined]
+        pill._pill_border = border  # type: ignore[attr-defined]
+        pill.delete("pill_bg")
+        pill.create_image(0, 0, image=img, anchor="nw", tags="pill_bg")
+        pill.tag_lower("pill_bg")
 
     def _build_fixed_group_button(self) -> None:
-        """Render a fixed Chrome-style 2x2 Tab Groups icon button on the left of tab_strip."""
-        btn = tk.Frame(
+        """Render a fixed rounded Chrome-style 2x2 Tab Groups icon button on the left of tab_strip."""
+        bw, bh = 28, 26
+        btn = tk.Canvas(
             self.tab_strip,
-            bg=self.palette.bg_surface,
-            padx=5,
-            pady=3,
-            highlightthickness=1,
-            highlightbackground=self.palette.border,
-            cursor="hand2",
-        )
-        btn.pack(side=tk.LEFT, padx=(4, 2), pady=(3, 3))
-        self._grp_btn_frame = btn
-
-        canvas = tk.Canvas(
-            btn,
-            width=14,
-            height=14,
+            width=bw,
+            height=bh,
             bg=self.palette.bg_surface,
             highlightthickness=0,
             bd=0,
             cursor="hand2",
         )
-        canvas.pack()
-        # 2x2 colored squares matching Chrome's Tab Groups icon
-        squares = (
-            (1, 1, 6, 6, "#3B82F6"),
-            (8, 1, 13, 6, "#10B981"),
-            (1, 8, 6, 13, "#F59E0B"),
-            (8, 8, 13, 13, "#8B5CF6"),
-        )
-        for x1, y1, x2, y2, color in squares:
-            canvas.create_rectangle(x1, y1, x2, y2, fill=color, outline="")
+        btn.pack(side=tk.LEFT, padx=(4, 2), pady=(3, 3))
+        self._grp_btn_frame = btn
+
+        def _redraw(fill: str, border: str) -> None:
+            btn.delete("all")
+            bg_img = get_rounded_rect_image(btn, bw, bh, 7, fill, border)
+            btn._grp_bg_img = bg_img  # type: ignore[attr-defined]
+            btn.create_image(0, 0, image=bg_img, anchor="nw")
+            ox, oy = (bw - 14) // 2, (bh - 14) // 2
+            squares = (
+                (ox + 1, oy + 1, ox + 6, oy + 6, "#3B82F6"),
+                (ox + 8, oy + 1, ox + 13, oy + 6, "#10B981"),
+                (ox + 1, oy + 8, ox + 6, oy + 13, "#F59E0B"),
+                (ox + 8, oy + 8, ox + 13, oy + 13, "#8B5CF6"),
+            )
+            for x1, y1, x2, y2, color in squares:
+                btn.create_rectangle(x1, y1, x2, y2, fill=color, outline="")
+
+        _redraw(self.palette.bg_surface, self.palette.border)
 
         def _on_click(_e: tk.Event) -> None:
             self._hide_tab_tooltip()
@@ -1759,8 +1829,7 @@ class MainWindow:
             )
 
         def _on_enter(_e: tk.Event) -> None:
-            btn.configure(bg=self.palette.bg_elevated, highlightbackground=self.palette.accent)
-            canvas.configure(bg=self.palette.bg_elevated)
+            _redraw(self.palette.bg_elevated, self.palette.accent)
             self._hide_tab_tooltip()
             self._tab_tooltip_job = self.root.after(
                 350,
@@ -1768,14 +1837,12 @@ class MainWindow:
             )
 
         def _on_leave(_e: tk.Event) -> None:
-            btn.configure(bg=self.palette.bg_surface, highlightbackground=self.palette.border)
-            canvas.configure(bg=self.palette.bg_surface)
+            _redraw(self.palette.bg_surface, self.palette.border)
             self._hide_tab_tooltip()
 
-        for w in (btn, canvas):
-            w.bind("<Button-1>", _on_click)
-            w.bind("<Enter>", _on_enter)
-            w.bind("<Leave>", _on_leave)
+        btn.bind("<Button-1>", _on_click)
+        btn.bind("<Enter>", _on_enter)
+        btn.bind("<Leave>", _on_leave)
 
     def _show_tooltip_at(self, widget: tk.Widget, text: str) -> None:
         self._tab_tooltip_job = None
@@ -1804,9 +1871,17 @@ class MainWindow:
             fg=self.palette.fg_primary,
             font=("Segoe UI", 8),
         ).pack()
-        x = widget.winfo_rootx()
-        y = widget.winfo_rooty() + widget.winfo_height() + 4
-        win.geometry(f"+{x}+{y}")
+        win.update_idletasks()
+        tw = win.winfo_reqwidth()
+        th = win.winfo_reqheight()
+        wx = widget.winfo_rootx()
+        wy = widget.winfo_rooty() + widget.winfo_height() + 4
+        right_edge = min(win.winfo_screenwidth() - 6, self.root.winfo_rootx() + self.root.winfo_width() - 6)
+        left_edge = max(6, self.root.winfo_rootx() + 6)
+        sh = win.winfo_screenheight() - 40
+        px = max(left_edge, min(wx, right_edge - tw))
+        py = max(4, min(wy, sh - th - 4))
+        win.geometry(f"+{px}+{py}")
         self._tab_tooltip_win = win
 
     def _close_tab_by_pill(self, pill: tk.Frame) -> None:
@@ -1883,9 +1958,17 @@ class MainWindow:
             fg=self.palette.fg_primary,
             font=("Segoe UI", 8),
         ).pack()
-        x = pill.winfo_rootx()
-        y = pill.winfo_rooty() + pill.winfo_height() + 4
-        win.geometry(f"+{x}+{y}")
+        win.update_idletasks()
+        tw = win.winfo_reqwidth()
+        th = win.winfo_reqheight()
+        wx = pill.winfo_rootx()
+        wy = pill.winfo_rooty() + pill.winfo_height() + 4
+        right_edge = min(win.winfo_screenwidth() - 6, self.root.winfo_rootx() + self.root.winfo_width() - 6)
+        left_edge = max(6, self.root.winfo_rootx() + 6)
+        sh = win.winfo_screenheight() - 40
+        px = max(left_edge, min(wx, right_edge - tw))
+        py = max(4, min(wy, sh - th - 4))
+        win.geometry(f"+{px}+{py}")
         self._tab_tooltip_win = win
 
     def _on_tab_enter(self, pill: tk.Frame) -> None:
@@ -1922,10 +2005,10 @@ class MainWindow:
             return
         close_lbl.configure(fg=self.palette.status_error, bg=self.palette.selection_bg)
 
-    def _on_close_leave(self, pill: tk.Frame, close_lbl: tk.Label) -> None:
+    def _on_close_leave(self, pill: tk.Canvas, close_lbl: tk.Label) -> None:
         if self._dragging_tab or self._drag_tab_index is not None:
             return
-        bg = pill.cget("bg") if pill.winfo_exists() else self.palette.bg_surface
+        bg = getattr(pill, "_pill_bg", self.palette.bg_surface) if pill.winfo_exists() else self.palette.bg_surface
         close_lbl.configure(fg=self.palette.fg_muted, bg=bg)
 
     def _style_tab_pill(self, index: int, state: str = "normal") -> None:
@@ -1934,7 +2017,16 @@ class MainWindow:
             return
         pill = self._tab_pills[index]
         tab_idx = self._visible_tab_indices[index]
-        is_active = tab_idx == self.active_index
+        is_combined_split = (
+            self.split_mode != "none"
+            and tab_idx == self.split_indices[0]
+            and 0 <= self.split_indices[1] < len(self.tabs)
+        )
+        is_active = (
+            (self.active_index in self.split_indices)
+            if is_combined_split
+            else (tab_idx == self.active_index)
+        )
         # Use tighter 1-pixel subtle border and clean elevated bg for active tab
         if state in ("pressed", "dragging"):
             bg = self.palette.selection_bg
@@ -1943,22 +2035,24 @@ class MainWindow:
             cursor = "fleur" if state == "dragging" else "hand2"
         elif state == "hover":
             bg = self.palette.bg_elevated
-            border = self.palette.accent if is_active else self.palette.border
+            border = self.palette.accent if (is_active or is_combined_split) else self.palette.border
             fg = self.palette.fg_primary
-            cursor = ""
+            cursor = "hand2"
         else:
-            bg = self.palette.bg_elevated if is_active else self.palette.bg_surface
-            border = (
-                self.palette.accent
-                if is_active and self.palette.name != "light"
-                else self.palette.border
-            )
+            bg = self.palette.bg_elevated if (is_active or is_combined_split) else self.palette.bg_surface
+            border = self.palette.accent if (is_active or is_combined_split) else self.palette.border
             fg = self.palette.fg_primary if is_active else self.palette.fg_muted
-            cursor = ""
+            cursor = "hand2"
 
-        pill.configure(bg=bg, highlightbackground=border, cursor=cursor)
+        pill.configure(bg=self.palette.bg_surface, cursor=cursor)
+        pw = int(pill.winfo_reqwidth()) if pill.winfo_reqwidth() > 0 else int(pill.winfo_width())
+        ph = int(pill.winfo_reqheight()) if pill.winfo_reqheight() > 0 else int(pill.winfo_height())
+        self._draw_tab_pill_bg(pill, bg, border, pw, ph)
         if index < len(self._tab_pill_widgets):
             body, dot, lbl, close_lbl = self._tab_pill_widgets[index]
+            inner = getattr(pill, "_inner", None)
+            if inner is not None and inner.winfo_exists():
+                inner.configure(bg=bg, cursor=cursor)
             body.configure(bg=bg, cursor=cursor)
             dot.configure(bg=bg, cursor=cursor)
             lbl_cursor = cursor if state == "dragging" else "hand2"
@@ -1967,6 +2061,14 @@ class MainWindow:
             close_cursor = cursor if state == "dragging" else "hand2"
             close_fg = fg if state in ("pressed", "dragging") else self.palette.fg_muted
             close_lbl.configure(bg=bg, fg=close_fg, cursor=close_cursor)
+            if inner is not None and inner.winfo_exists():
+                inner.update_idletasks()
+                new_pw = inner.winfo_reqwidth() + 12
+                new_ph = max(26, inner.winfo_reqheight() + 6)
+                if not self._dragging_tab and (new_pw != pw or new_ph != ph):
+                    pill.configure(width=new_pw, height=new_ph)
+                    pill.coords("content", new_pw // 2, new_ph // 2)
+                    self._draw_tab_pill_bg(pill, bg, border, new_pw, new_ph)
         if index < len(getattr(self, "_tab_badges", [])):
             badge = self._tab_badges[index]
             if badge is not None and badge.winfo_exists():
@@ -2069,7 +2171,18 @@ class MainWindow:
             if not (0 <= tab_idx < len(self.tabs)):
                 return
             tab = self.tabs[tab_idx]
-            name = os.path.basename(tab.file_path) or tab.file_path
+            is_combined_split = (
+                self.split_mode != "none"
+                and tab_idx == self.split_indices[0]
+                and 0 <= self.split_indices[1] < len(self.tabs)
+            )
+            if is_combined_split:
+                p0, p1 = self.split_indices
+                n0 = os.path.basename(self.tabs[p0].file_path) or self.tabs[p0].file_path
+                n1 = os.path.basename(self.tabs[p1].file_path) or self.tabs[p1].file_path
+                name = f"Split: {n0} | {n1}"
+            else:
+                name = os.path.basename(tab.file_path) or tab.file_path
             win = tk.Toplevel(self.root)
             win.overrideredirect(True)
             try:
@@ -2319,10 +2432,12 @@ class MainWindow:
         )
         group_menu = tk.Menu(menu, tearoff=0)
         current_group = self._get_tab_group(self.tabs[index]) if 0 <= index < len(self.tabs) else ""
+        self._tab_group_var = tk.StringVar(value=current_group)
         for grp_name in sorted(self.prefs.tab_groups.keys(), key=str.casefold):
-            prefix = "✓ " if grp_name == current_group else "   "
-            group_menu.add_command(
-                label=f"{prefix}{grp_name}",
+            group_menu.add_radiobutton(
+                label=grp_name,
+                variable=self._tab_group_var,
+                value=grp_name,
                 command=lambda g=grp_name: self._assign_tab_group(index, g),
             )
         if self.prefs.tab_groups:
@@ -2351,13 +2466,13 @@ class MainWindow:
             )
         menu.add_separator()
         menu.add_command(label="Close", command=lambda: self.close_tab(index))
-        menu.add_command(label="Close Others", command=self.close_other_tabs)
+        menu.add_command(
+            label="Close Others",
+            command=self.close_other_tabs,
+            state=tk.NORMAL if len(self.tabs) > 1 else tk.DISABLED,
+        )
         menu.add_command(label="Close All", command=self.close_all_tabs)
-        if self.palette.name == "light":
-            apply_menu_theme(menu, self.palette)
-            menu.tk_popup(event.x_root, event.y_root)
-        else:
-            self._menu_popup.show(menu, event.x_root, event.y_root)
+        self._menu_popup.show(menu, event.x_root, event.y_root)
 
     def _clear_active_view(self) -> None:
         self._clear_tab_view(self.active_index)
@@ -2448,12 +2563,12 @@ class MainWindow:
     def _render_empty_state(self) -> None:
         for child in self.empty_frame.winfo_children():
             child.destroy()
-        bg = self.palette.bg_editor if self.palette.name != "light" else self.palette.bg_surface
+        bg = self.palette.bg_editor if self.palette.is_dark else self.palette.bg_surface
         self.empty_frame.configure(bg=bg)
 
         card = tk.Frame(
             self.empty_frame,
-            bg=self.palette.bg_surface if self.palette.name != "light" else self.palette.bg_elevated,
+            bg=self.palette.bg_surface if self.palette.is_dark else self.palette.bg_elevated,
             highlightthickness=1,
             highlightbackground=self.palette.border,
             padx=32,
@@ -2477,10 +2592,21 @@ class MainWindow:
             fg=self.palette.fg_muted,
         ).pack(pady=(0, 14))
 
-        ttk.Button(
+        RoundedButton(
             card,
             text="Open Log File...",
-            style="Accent.TButton",
+            icon_name="open",
+            icon_size=14,
+            height=30,
+            pad_x=14,
+            radius=8,
+            parent_bg=card_bg,
+            fill=self.palette.accent,
+            fill_hover=self.palette.accent_hover,
+            border=self.palette.accent,
+            border_hover=self.palette.accent_hover,
+            fg=self.palette.accent_fg,
+            font_spec=("Segoe UI", 9, "bold"),
             command=self._open_file_dialog,
         ).pack(pady=(0, 14))
 
@@ -2556,8 +2682,38 @@ class MainWindow:
                 border_hover=p.accent,
                 fg=fg,
             )
+        if hasattr(self, "toolbar_quick_switch_btn"):
+            self.toolbar_quick_switch_btn.update_appearance(
+                parent_bg=surf,
+                fill=surf,
+                fill_hover=elev,
+                border=bd,
+                border_hover=p.accent,
+                fg=muted,
+                fg_hover=fg,
+                icon_color=muted,
+                icon_color_hover=fg,
+            )
+        if hasattr(self, "update_dismiss_btn"):
+            self.update_dismiss_btn.update_appearance(
+                parent_bg=p.banner_bg,
+                fill=surf,
+                fill_hover=elev,
+                border=bd,
+                border_hover=p.accent,
+                fg=fg,
+            )
+        if hasattr(self, "update_view_btn"):
+            self.update_view_btn.update_appearance(
+                parent_bg=p.banner_bg,
+                fill=p.accent,
+                fill_hover=p.accent_hover,
+                border=p.accent,
+                border_hover=p.accent_hover,
+                fg=p.accent_fg,
+            )
         self.sb_theme_btn.update_appearance(
-            text=p.label,
+            text=f"{p.label}  ▾",
             parent_bg=surf,
             fill=surf,
             fill_hover=elev,
@@ -2580,14 +2736,7 @@ class MainWindow:
             )
         x = self.preset_btn.winfo_rootx()
         y = self.preset_btn.winfo_rooty() + self.preset_btn.winfo_height() + 3
-        if self.palette.name == "light":
-            apply_menu_theme(menu, self.palette)
-            try:
-                menu.tk_popup(x, y)
-            finally:
-                menu.grab_release()
-        else:
-            self._menu_popup.show(menu, x, y)
+        self._menu_popup.show(menu, x, y)
 
     def _update_follow_button_visual(self) -> None:
         tab = self._active_tab()
@@ -2829,7 +2978,7 @@ class MainWindow:
             icon_color=p.accent if line_on else p.fg_muted,
         )
         self.sb_theme_btn.update_appearance(
-            text=p.label,
+            text=f"{p.label}  ▾",
             parent_bg=surf,
             fill=surf,
             fill_hover=elev,
@@ -2994,28 +3143,25 @@ class MainWindow:
         self._apply_palette_and_preferences()
 
     def _show_theme_quick_menu(self, event: tk.Event) -> None:
-        if self._theme_menu is not None:
+        if self._quick_theme_menu is not None:
             try:
-                self._theme_menu.destroy()
+                self._quick_theme_menu.destroy()
             except tk.TclError:
                 pass
+        themes = get_available_themes()
         menu = tk.Menu(self.root, tearoff=0)
-        self._theme_menu = menu
-        for t_palette in get_available_themes():
+        self._quick_theme_menu = menu
+        for t_palette in themes:
             menu.add_radiobutton(
                 label=t_palette.label,
                 variable=self.theme_var,
                 value=t_palette.name,
                 command=lambda tn=t_palette.name: self._select_theme(tn),
             )
-        if self.palette.name == "light":
-            apply_menu_theme(menu, self.palette)
-            try:
-                menu.tk_popup(event.x_root, event.y_root)
-            finally:
-                menu.grab_release()
-        else:
-            self._menu_popup.show(menu, event.x_root, event.y_root - 220)
+        bx = self.sb_theme_btn.winfo_rootx()
+        est_h = len(themes) * 26 + 12
+        by = max(4, self.sb_theme_btn.winfo_rooty() - est_h - 4)
+        self._menu_popup.show(menu, bx, by)
 
     def _toggle_follow_tail(self) -> None:
         tab = self._active_tab()
@@ -3136,6 +3282,7 @@ class MainWindow:
             self.prefs.highlight_presets = new_presets
             self.prefs.active_highlight_preset = new_active
             self.active_highlight_preset_var.set(new_active)
+            self._populate_highlight_preset_menu()
             if hasattr(self, "preset_btn"):
                 self.preset_btn.update_appearance(text=f"{new_active}  ▾")
 

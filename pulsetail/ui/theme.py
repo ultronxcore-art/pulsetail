@@ -9,13 +9,13 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable, Dict, List, Optional, Tuple
 
-
 from .icons import get_rounded_rect_image
 
 
 _DEFAULT_ERROR_COLORS = ("#800000", "#FFD2D2")
 _DEFAULT_INFO_COLORS = ("#055160", "#CFF4FC")
 _DEFAULT_WARN_COLORS = ("#F8FAFC", "#7F1D1D")
+_ACTIVE_PALETTE: Optional["ThemePalette"] = None
 
 
 @dataclass(frozen=True)
@@ -598,80 +598,10 @@ def _refresh_combobox_popdowns(widget: tk.Misc, palette: ThemePalette) -> None:
         _refresh_combobox_popdowns(child, palette)
 
 
-def _apply_rounded_button_layout(
-    root: tk.Tk,
-    style: ttk.Style,
-    style_name: str,
-    fill_normal: str,
-    border_normal: str,
-    fill_active: str,
-    border_active: str,
-    fg_normal: str,
-    fg_active: str,
-    fg_disabled: str,
-    padding: Tuple[int, int] = (9, 3),
-    radius: int = 7,
-) -> None:
-    """Apply an anti-aliased 9-slice rounded-rectangle border to a ttk.Button style."""
-    elem_name = f"{style_name}.rborder"
-    normal_img = get_rounded_rect_image(root, 24, 24, radius, fill_normal, border_normal)
-    active_img = get_rounded_rect_image(root, 24, 24, radius, fill_active, border_active)
-    if not hasattr(root, "_rounded_style_imgs"):
-        root._rounded_style_imgs = {}  # type: ignore[attr-defined]
-    root._rounded_style_imgs[style_name] = (normal_img, active_img)  # type: ignore[attr-defined]
-
-    # Create or recreate the image element via unique theme suffix to allow live theme switches
-    safe_suffix = fill_normal.lstrip("#") + border_normal.lstrip("#") + fill_active.lstrip("#")
-    uid_elem = f"{elem_name}.{safe_suffix}"
-    if uid_elem not in style.element_names():
-        try:
-            style.element_create(
-                uid_elem,
-                "image",
-                normal_img,
-                ("active", active_img),
-                ("pressed", active_img),
-                border=radius + 1,
-                sticky="nsew",
-            )
-        except tk.TclError:
-            return
-    style.layout(
-        style_name,
-        [
-            (
-                uid_elem,
-                {
-                    "sticky": "nsew",
-                    "children": [
-                        (
-                            "Button.padding",
-                            {
-                                "sticky": "nsew",
-                                "children": [("Button.label", {"sticky": "nsew"})],
-                            },
-                        )
-                    ],
-                },
-            )
-        ],
-    )
-    style.configure(
-        style_name,
-        background=fill_normal,
-        foreground=fg_normal,
-        padding=padding,
-        anchor="center",
-    )
-    style.map(
-        style_name,
-        background=[("active", fill_active), ("pressed", fill_active)],
-        foreground=[("active", fg_active), ("pressed", fg_active), ("disabled", fg_disabled)],
-    )
-
-
 def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
     """Configure ttk widget styles and window chrome to match the active palette."""
+    global _ACTIVE_PALETTE
+    _ACTIVE_PALETTE = palette
     style = ttk.Style(root)
     try:
         style.theme_use("clam")
@@ -869,31 +799,6 @@ def apply_ttk_theme(root: tk.Tk, palette: ThemePalette) -> None:
         thickness=10,
     )
 
-    style.configure(
-        "TNotebook",
-        background=palette.bg_root,
-        bordercolor=palette.border,
-        lightcolor=palette.bg_root,
-        darkcolor=palette.bg_root,
-        tabmargins=(2, 2, 2, 0),
-    )
-    style.configure(
-        "TNotebook.Tab",
-        background=palette.bg_surface,
-        foreground=palette.fg_muted,
-        bordercolor=palette.border,
-        lightcolor=palette.bg_surface,
-        darkcolor=palette.bg_surface,
-        focuscolor=palette.bg_elevated,
-        padding=(14, 6),
-    )
-    style.map(
-        "TNotebook.Tab",
-        background=[("selected", palette.bg_elevated), ("active", palette.bg_elevated)],
-        foreground=[("selected", palette.fg_primary), ("active", palette.fg_primary)],
-        expand=[("selected", (1, 1, 1, 0))],
-    )
-
     _refresh_combobox_popdowns(root, palette)
 
 
@@ -976,6 +881,39 @@ class ThemedMenuPopup:
         inner = tk.Frame(win, bg=self.palette.bg_surface, padx=4, pady=4)
         inner.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
 
+        # Invoke tk.Menu postcommand so dynamic submenus (e.g. Highlight Presets) stay current.
+        try:
+            postcmd = str(menu.cget("postcommand") or "")
+            if postcmd:
+                menu.tk.call(postcmd)
+        except tk.TclError:
+            pass
+
+        active_cascade_parts: List[Optional[Tuple[tk.Widget, ...]]] = [None]
+
+        def _paint_row(parts: Tuple[tk.Widget, ...], active: bool, m_col: str) -> None:
+            row_cv = parts[0]
+            if not row_cv.winfo_exists():
+                return
+            bg = self.palette.selection_bg if active else self.palette.bg_surface
+            fg = self.palette.selection_fg if active else self.palette.fg_primary
+            afg = self.palette.selection_fg if active else self.palette.fg_muted
+            if isinstance(row_cv, tk.Canvas):
+                row_cv.delete("hover_bg")
+                if active:
+                    rw = max(24, int(row_cv.winfo_width()) or int(row_cv.winfo_reqwidth()))
+                    rh = max(18, int(row_cv.winfo_height()) or int(row_cv.winfo_reqheight()))
+                    h_img = get_rounded_rect_image(row_cv, rw, rh, 6, bg, bg)
+                    row_cv._hover_img = h_img  # type: ignore[attr-defined]
+                    row_cv.create_image(0, 0, image=h_img, anchor="nw", tags="hover_bg")
+                    row_cv.tag_lower("hover_bg")
+            else:
+                row_cv.configure(bg=bg)
+            parts[1].configure(bg=bg)
+            parts[2].configure(bg=bg, fg=fg if active else m_col)
+            parts[3].configure(bg=bg, fg=fg)
+            parts[4].configure(bg=bg, fg=afg)
+
         def close_sub() -> None:
             if self.active_subpopup is not None:
                 try:
@@ -983,6 +921,10 @@ class ThemedMenuPopup:
                 except tk.TclError:
                     pass
                 self.active_subpopup = None
+            prev_parts = active_cascade_parts[0]
+            active_cascade_parts[0] = None
+            if prev_parts is not None:
+                _paint_row(prev_parts, False, self.palette.fg_primary)
 
         end_idx = menu.index(tk.END)
         if end_idx is not None:
@@ -1015,81 +957,106 @@ class ThemedMenuPopup:
                 elif item_type == "cascade":
                     accel = "▸"
 
-                row = tk.Frame(inner, bg=self.palette.bg_surface)
-                row.pack(fill=tk.X)
+                row = tk.Canvas(
+                    inner,
+                    bg=self.palette.bg_surface,
+                    bd=0,
+                    highlightthickness=0,
+                    height=26,
+                )
+                row.pack(fill=tk.X, padx=2, pady=1)
+
+                row_body = tk.Frame(row, bg=self.palette.bg_surface, bd=0, highlightthickness=0)
 
                 fg_color = self.palette.fg_muted if disabled else self.palette.fg_primary
                 mark_color = self.palette.accent if mark.strip() else fg_color
 
                 mark_lbl = tk.Label(
-                    row,
+                    row_body,
                     text=mark,
                     width=2,
                     anchor="center",
                     bg=self.palette.bg_surface,
                     fg=fg_color if disabled else mark_color,
                     font=("Segoe UI", 9),
-                    pady=3,
+                    pady=2,
                 )
                 mark_lbl.pack(side=tk.LEFT)
 
                 text_lbl = tk.Label(
-                    row,
+                    row_body,
                     text=label,
                     anchor="w",
                     bg=self.palette.bg_surface,
                     fg=fg_color,
                     font=("Segoe UI", 9),
                     padx=2,
-                    pady=3,
+                    pady=2,
                 )
                 text_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
                 accel_lbl = tk.Label(
-                    row,
+                    row_body,
                     text=accel,
                     anchor="e",
                     bg=self.palette.bg_surface,
                     fg=self.palette.fg_muted,
                     font=("Segoe UI", 8),
                     padx=8,
-                    pady=3,
+                    pady=2,
                 )
                 accel_lbl.pack(side=tk.RIGHT)
+
+                row_body.update_idletasks()
+                rw_req = max(172, row_body.winfo_reqwidth() + 12)
+                row.configure(width=rw_req, height=26)
+                row.create_window(6, 13, window=row_body, anchor="w", tags="row_win")
+                row.bind(
+                    "<Configure>",
+                    lambda e, c=row: c.itemconfigure("row_win", width=max(100, e.width - 12)),
+                )
 
                 if disabled:
                     continue
 
-                row_parts = (row, mark_lbl, text_lbl, accel_lbl)
+                row_parts = (row, row_body, mark_lbl, text_lbl, accel_lbl)
 
                 def set_hover(active: bool, parts=row_parts, m_col=mark_color) -> None:
-                    if not parts[0].winfo_exists():
-                        return
-                    bg = self.palette.selection_bg if active else self.palette.bg_surface
-                    fg = self.palette.selection_fg if active else self.palette.fg_primary
-                    afg = self.palette.selection_fg if active else self.palette.fg_muted
-                    parts[0].configure(bg=bg)
-                    parts[1].configure(bg=bg, fg=fg if active else m_col)
-                    parts[2].configure(bg=bg, fg=fg)
-                    parts[3].configure(bg=bg, fg=afg)
+                    _paint_row(parts, active, m_col)
 
                 if item_type == "cascade":
                     sub_name = str(menu.entrycget(idx, "menu"))
                     sub_menu = menu.nametowidget(sub_name) if sub_name else None
 
                     def open_cascade(_e=None, r=row, sm=sub_menu, parts=row_parts) -> None:
-                        close_sub()
-                        set_hover(True, parts)
-                        if isinstance(sm, tk.Menu):
-                            sx = win.winfo_rootx() + win.winfo_width() - 2
-                            sy = r.winfo_rooty() - 4
-                            self.active_subpopup = self._create_popup_window(
-                                sm, sx, sy, is_sub=True
-                            )
+                        if active_cascade_parts[0] is not parts:
+                            close_sub()
+                            active_cascade_parts[0] = parts
+                            set_hover(True, parts)
+                            if isinstance(sm, tk.Menu):
+                                sx = win.winfo_rootx() + win.winfo_width() - 2
+                                sy = r.winfo_rooty() - 4
+                                sub_win = self._create_popup_window(
+                                    sm, sx, sy, is_sub=True
+                                )
+                                sw = sub_win.winfo_screenwidth()
+                                sub_w = sub_win.winfo_width()
+                                if sx + sub_w > sw:
+                                    alt_x = max(0, win.winfo_rootx() - sub_w + 2)
+                                    sub_win.geometry(f"+{alt_x}+{sub_win.winfo_y()}")
+                                try:
+                                    sub_win.lift(win)
+                                except tk.TclError:
+                                    pass
+                                self.active_subpopup = sub_win
+
+                    def on_cascade_leave(_e=None, p=row_parts) -> None:
+                        if active_cascade_parts[0] is not p:
+                            set_hover(False, p)
 
                     for w in row_parts:
                         w.bind("<Enter>", open_cascade)
-                        w.bind("<Leave>", lambda _e, p=row_parts: set_hover(False, p))
+                        w.bind("<Leave>", on_cascade_leave)
                         w.bind("<Button-1>", open_cascade)
                 else:
                     def on_enter(_e=None, p=row_parts) -> None:
@@ -1209,11 +1176,15 @@ class Tooltip:
             win.attributes("-topmost", True)
         except tk.TclError:
             pass
+        p = _ACTIVE_PALETTE or LIGHT_THEME
+        tip_bg = p.bg_elevated
+        tip_bd = p.border
+        tip_fg = p.fg_primary
         frame = tk.Frame(
             win,
-            bg="#111827",
+            bg=tip_bg,
             highlightthickness=1,
-            highlightbackground="#374151",
+            highlightbackground=tip_bd,
             padx=8,
             pady=4,
         )
@@ -1221,8 +1192,8 @@ class Tooltip:
         tk.Label(
             frame,
             text=self.text,
-            bg="#111827",
-            fg="#F8FAFC",
+            bg=tip_bg,
+            fg=tip_fg,
             font=("Segoe UI", 8),
         ).pack()
         win.update_idletasks()

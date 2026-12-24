@@ -634,9 +634,8 @@ class TestMainWindowSmoke(unittest.TestCase):
             # Tab context menu
             captured_menus = []
             with mock.patch.object(
-                tk.Menu,
-                "tk_popup",
-                autospec=True,
+                app._menu_popup,
+                "show",
                 side_effect=lambda menu_self, _x, _y: captured_menus.append(menu_self),
             ):
                 app.select_tab(1)
@@ -1760,12 +1759,12 @@ class TestThemeSystem(unittest.TestCase):
                 self.assertEqual(app._menu_popup.active_popup.cget("bg"), CATPPUCCIN_MOCHA_THEME.border)
                 app._menu_popup.close()
 
-                # Switching back to light restores native menubar
+                # Switching back to light keeps the unified custom menubar
                 app.prefs.theme = "light"
                 app._apply_palette_and_preferences()
                 self.assertEqual(app.palette, LIGHT_THEME)
-                self.assertEqual(app.custom_menubar.winfo_manager(), "")
-                self.assertTrue(bool(root.cget("menu")))
+                self.assertEqual(app.custom_menubar.winfo_manager(), "pack")
+                self.assertFalse(bool(root.cget("menu")))
                 self.assertEqual(
                     tab.text.tag_cget("hl_0", "background"),
                     "#FFD2D2",

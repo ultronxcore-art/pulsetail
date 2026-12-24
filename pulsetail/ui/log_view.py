@@ -13,6 +13,7 @@ from ..models import AppPreferences, FileStatus, FollowDeactivateMode
 from ..search import SearchMatcher, SearchQuery, compile_search_matcher
 from ..tailer import LogFileReader
 from .icons import get_icon
+from .rounded import RoundedButton
 from .search_bar import SearchBar
 from .theme import (
     ThemePalette,
@@ -104,37 +105,76 @@ class LogViewerTab(ttk.Frame):
         )
         self._pane_title_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._pane_title_label.bind("<Button-1>", self._on_pane_click)
-        self._pane_close_btn = ttk.Button(
+        self._pane_close_btn = RoundedButton(
             self._pane_header_row,
             text="×",
-            width=3,
-            style="Tool.TButton",
+            height=22,
+            pad_x=7,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.bg_surface,
+            border_hover=self.palette.border,
+            fg=self.palette.fg_muted,
+            fg_hover=self.palette.fg_primary,
+            font_spec=("Segoe UI", 9, "bold"),
             command=self._on_close_split_click,
         )
         self._pane_close_btn.pack(side=tk.RIGHT, padx=(3, 0))
         attach_tooltip(self._pane_close_btn, "Close Split View")
-        self._pane_switch_btn = ttk.Button(
+        self._pane_switch_btn = RoundedButton(
             self._pane_header_row,
             text="Logs...",
-            style="Tool.TButton",
+            height=22,
+            pad_x=8,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_primary,
+            font_spec=("Segoe UI", 8),
             command=self._on_change_split_click,
         )
         self._pane_switch_btn.pack(side=tk.RIGHT, padx=(3, 0))
         attach_tooltip(self._pane_switch_btn, "Choose logs for Split View")
-        self._pane_swap_btn = ttk.Button(
+        self._pane_swap_btn = RoundedButton(
             self._pane_header_row,
-            text=" Swap",
-            style="Tool.TButton",
-            compound=tk.LEFT,
+            text="Swap",
+            icon_name="swap",
+            icon_size=12,
+            height=22,
+            pad_x=8,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_primary,
+            font_spec=("Segoe UI", 8),
             command=self._on_swap_split_click,
         )
         self._pane_swap_btn.pack(side=tk.RIGHT, padx=(3, 0))
         attach_tooltip(self._pane_swap_btn, "Swap split panes")
-        self._pane_sync_btn = ttk.Button(
+        self._pane_sync_btn = RoundedButton(
             self._pane_header_row,
-            text=" Sync",
-            style="Pill.TButton",
-            compound=tk.LEFT,
+            text="Sync",
+            icon_name="sync",
+            icon_size=12,
+            height=22,
+            pad_x=8,
+            radius=7,
+            parent_bg=self.palette.bg_surface,
+            fill=self.palette.bg_surface,
+            fill_hover=self.palette.bg_elevated,
+            border=self.palette.border,
+            border_hover=self.palette.accent,
+            fg=self.palette.fg_muted,
+            font_spec=("Segoe UI", 8),
+            style_tag="Pill.TButton",
             command=self._on_toggle_sync_click,
         )
         self._pane_sync_btn.pack(side=tk.RIGHT)
@@ -225,14 +265,48 @@ class LogViewerTab(ttk.Frame):
     def set_sync_scroll_state(self, enabled: bool) -> None:
         """Update the visual state of the Sync scroll button in split header."""
         self._sync_scroll_enabled = enabled
-        self._pane_sync_btn.configure(style="PillActive.TButton" if enabled else "Pill.TButton")
-        fg = self.palette.accent_fg if enabled else self.palette.fg_muted
-        sync_img = get_icon(self, "sync", fg, size=13)
-        if sync_img is not None:
-            self._pane_sync_btn.configure(image=sync_img)
-        swap_img = get_icon(self, "swap", self.palette.fg_primary, size=13)
-        if swap_img is not None:
-            self._pane_swap_btn.configure(image=swap_img)
+        p = self.palette
+        header_bg = p.bg_elevated if self._pane_focused else p.bg_surface
+        hover_bg = p.selection_bg if self._pane_focused else p.bg_elevated
+        self._pane_sync_btn.update_appearance(
+            parent_bg=header_bg,
+            fill=p.accent if enabled else header_bg,
+            fill_hover=p.accent_hover if enabled else hover_bg,
+            border=p.accent if enabled else p.border,
+            border_hover=p.accent_hover if enabled else p.accent,
+            fg=p.accent_fg if enabled else p.fg_muted,
+            fg_hover=p.accent_fg if enabled else p.fg_primary,
+            icon_color=p.accent_fg if enabled else p.fg_muted,
+            icon_color_hover=p.accent_fg if enabled else p.fg_primary,
+            style_tag="PillActive.TButton" if enabled else "Pill.TButton",
+        )
+        self._pane_swap_btn.update_appearance(
+            parent_bg=header_bg,
+            fill=header_bg,
+            fill_hover=hover_bg,
+            border=p.border,
+            border_hover=p.accent,
+            fg=p.fg_primary,
+            icon_color=p.fg_muted,
+            icon_color_hover=p.fg_primary,
+        )
+        self._pane_switch_btn.update_appearance(
+            parent_bg=header_bg,
+            fill=header_bg,
+            fill_hover=hover_bg,
+            border=p.border,
+            border_hover=p.accent,
+            fg=p.fg_primary,
+        )
+        self._pane_close_btn.update_appearance(
+            parent_bg=header_bg,
+            fill=header_bg,
+            fill_hover=hover_bg,
+            border=header_bg,
+            border_hover=p.border,
+            fg=p.fg_muted,
+            fg_hover=p.fg_primary,
+        )
 
     def sync_scroll_to(self, fraction: float) -> None:
         """Programmatically scroll this pane to match a sibling split pane."""
@@ -825,14 +899,7 @@ class LogViewerTab(ttk.Frame):
             command=lambda: self.search_selection(filter_mode=True),
             state=tk.NORMAL if has_selection else tk.DISABLED,
         )
-        if self.palette.name == "light":
-            apply_menu_theme(menu, self.palette)
-            try:
-                menu.tk_popup(event.x_root, event.y_root)
-            finally:
-                menu.grab_release()
-        else:
-            self._popup_menu.show(menu, event.x_root, event.y_root)
+        self._popup_menu.show(menu, event.x_root, event.y_root)
         return "break"
 
     def _on_ctrl_a(self, _event: tk.Event) -> str:
